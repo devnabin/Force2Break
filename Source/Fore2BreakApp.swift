@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private lazy var preferences: UserDefaults = testing
         ? UserDefaults(suiteName: "com.circlebreak.tests.\(UUID().uuidString)")! : .standard
     private var statusItem: NSStatusItem!
+    // UPDATE 2026-12-20: The menu is kept here and shown only on right-click — a left-click on the indicator now opens the popup.
+    private var statusMenu: NSMenu!
     private var stateItem: NSMenuItem!
     private var settingsItem: NSMenuItem!
     private var quitItem: NSMenuItem!
@@ -186,7 +188,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let pulse = Timer(timeInterval: 0.2, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(pulse, forMode: .common)
         timer = pulse
-        showSettings(nil)
+        // UPDATE 2026-12-20: Start quietly in the menu bar — the popup used to open on every launch.
+        showSettingsOnFirstLaunch()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -245,9 +248,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quitItem.target = self
         menu.addItem(quitItem)
         menu.delegate = self
-        statusItem.menu = menu
+        statusMenu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusItemClicked(_:))
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         updateMenu()
         refreshLaunchAtLoginItem()
+    }
+
+    // UPDATE 2026-12-20: Left-click the indicator to open or close the popup; right-click (or Control-click) for the menu.
+    @objc private func statusItemClicked(_ sender: Any?) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true || engine.phase == .breaking {
+            showStatusMenu()
+        } else if let setupWindow, setupWindow.isVisible {
+            saveSettingsAndClose()
+        } else {
+            showSettings(nil)
+        }
+    }
+
+    // UPDATE 2026-12-20: Shows the menu under the indicator, then detaches it again so the next left-click opens the popup.
+    private func showStatusMenu() {
+        statusItem.menu = statusMenu
+        statusItem.button?.performClick(nil)
+        statusItem.menu = nil
+    }
+
+    // UPDATE 2026-12-20: The popup opens by itself only on the very first launch — later launches show just the menu bar indicator.
+    /// Returns true when the popup was opened.
+    @discardableResult
+    private func showSettingsOnFirstLaunch() -> Bool {
+        guard !preferences.bool(forKey: "hasLaunchedBefore") else { return false }
+        preferences.set(true, forKey: "hasLaunchedBefore")
+        showSettings(nil)
+        return true
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -256,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func refreshLaunchAtLoginItem() {
-        guard let item = statusItem?.menu?.item(withTag: 9) else { return }
+        guard let item = statusMenu?.item(withTag: 9) else { return }
         switch SMAppService.mainApp.status {
         case .enabled:
             item.state = .on
@@ -583,8 +618,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         todayItem.title = dailyRounds.summary
         settingsItem.isEnabled = engine.phase != .breaking
         quitItem.isEnabled = engine.phase != .breaking
-        statusItem.menu?.item(withTag: 7)?.isEnabled = engine.phase == .ready && !loopEnabled && setupWindow == nil
-        statusItem.menu?.item(withTag: 8)?.isEnabled = engine.phase == .ready
+        statusMenu?.item(withTag: 7)?.isEnabled = engine.phase == .ready && !loopEnabled && setupWindow == nil
+        statusMenu?.item(withTag: 8)?.isEnabled = engine.phase == .ready
     }
 
     // UPDATE 2026-11-03: Helpers for the new menu bar icon — only swap the image when it actually changes.
@@ -1045,6 +1080,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveSettingsAndClose(start: true)
         check(engine.phase == .focusing, "Start begins focus immediately")
         check(setupWindow == nil, "Start hides compact popup")
+        // UPDATE 2026-12-20: Only the first launch opens the popup; clicking the indicator opens and closes it.
+        engine.reset()
+        model.phase = .ready
+        preferences.removeObject(forKey: "hasLaunchedBefore")
+        check(showSettingsOnFirstLaunch() && setupWindow?.isVisible == true, "first launch opens the popup")
+        saveSettingsAndClose()
+        check(!showSettingsOnFirstLaunch() && setupWindow == nil, "later launches start quietly in the menu bar")
+        statusItemClicked(nil)
+        check(setupWindow?.isVisible == true, "clicking the indicator opens the popup")
+        statusItemClicked(nil)
+        check(setupWindow == nil, "clicking the indicator again closes the popup")
+        check(statusItem.menu == nil && statusMenu.items.contains { $0.title == "Quit Fore2Break" }, "menu waits for a right-click")
+        circlePanel?.orderOut(nil)
+        startFocus()
         // UPDATE 2026-12-20: Starting focus closes the popup for real, so no popup is left behind in the Dock.
         check(!NSApp.windows.contains { $0.title == "Fore2Break" && ($0.isVisible || $0.isMiniaturized) }, "no popup is left open or minimized")
         engine.reset()
@@ -1141,7 +1190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tick()
         check(engine.phase == .ready && resumeGate.isArmed, "completed break arms Loop")
         check(circlePanel?.isVisible != true, "Loop never shows the floating circle after a break")
-        check(statusItem.menu?.item(withTag: 7)?.isEnabled == false, "Loop disables the circle menu item")
+        check(statusMenu?.item(withTag: 7)?.isEnabled == false, "Loop disables the circle menu item")
         for _ in 0..<5 { tick() }
         check(engine.phase == .ready && resumeGate.isArmed, "Loop waits indefinitely when there is no new activity")
         simulatedActivity += 1
