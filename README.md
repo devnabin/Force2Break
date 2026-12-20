@@ -8,13 +8,23 @@ So I decided to vibe code **Fore2Break** with AI assistance. It’s a small nati
 
 ![Fore2Break: choose a focus time, work, then take a screen break](assets/overview.png)
 
-[How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
+[What's new](#whats-new-in-21) · [How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+## What's new in 2.1
+
+| | |
+| --- | --- |
+| **Choose your long break** | Every fourth round, rest for 5 to 60 minutes (default 10). Use − and +, or type the number. |
+| **An emergency exit that comes back** | Leaving a break early now snoozes it. The full break returns after your emergency snooze: 1 to 30 minutes (default 5). |
+| **Starts quietly** | Opening the app shows only the menu bar indicator. Click it for settings; right-click for the menu. |
+| **A cleaner popup** | A Fore2Break title, the long break and snooze side by side in one row, and a minimize button. |
+| **A fresh count at midnight** | Today's rounds reset right at midnight, even in the middle of a round, and follow your time zone when you travel. |
+
 ## How it works
 
-1. Open the app and choose your focus and break times in the compact popup.
+1. Open the app. It appears as an indicator in the menu bar. Click the indicator to open the settings popup and choose your times.
 2. Press **Start**. The popup disappears while you work.
 3. When focus time ends, a countdown covers every connected display, across Spaces. Normal app switching is blocked during the break. The screen encourages you to look away and walk a little.
 4. At the natural end of the break, the desktop returns, your selected sound plays once (unless muted), and the completed-round count increases.
@@ -26,14 +36,18 @@ So I decided to vibe code **Fore2Break** with AI assistance. It’s a small nati
 | --- | --- | --- |
 | Focus | 20 minutes | 10, 15, 20, 25 minutes |
 | Standard break | 3 minutes | 2, 3, 4, 5 minutes |
+| Long break (every 4th round) | 10 minutes | 5 to 60 minutes, with − / + or by typing |
+| Emergency snooze | 5 minutes | 1 to 30 minutes, with − / + or by typing |
 | Break sound | Default | No sound, Developer, Default (macOS Glass chime). Use **Preview** to hear the selected sound. |
 | Loop | Off | On or off |
 
-Your durations, sound choice, and Loop preference are saved. **The app must stay open** for its timers and break screens to work.
+Your durations, sound choice, and Loop preference are saved. A typed number outside the allowed range is moved to the nearest allowed value when you save. **The app must stay open** for its timers and break screens to work.
 
 ### The menu bar
 
-Fore2Break lives in the menu bar; it has no Dock icon. The menu bar shows the round and the time left, such as `R: 2 | 14:32`, or **Away** / **On a call** when those apply. Its menu includes:
+Fore2Break lives in the menu bar; it has no Dock icon. The menu bar shows the round and the time left, such as `R: 2 | 14:32`, or **Away** / **On a call** / **Snoozed** when those apply.
+
+The app starts quietly: only the very first launch opens the settings popup by itself. After that, **click the indicator** to open or close the popup, which you can also minimize. **Right-click** (or Control-click) the indicator for its menu, which includes:
 
 - **Today's summary**, such as **Today: 6 rounds · 2h 0m focused**. Only finished rounds count. It is kept when you quit and starts again at 0 each new day.
 - **Focus & break settings…**, **Start focus**, and **Show start circle**.
@@ -42,9 +56,9 @@ Fore2Break lives in the menu bar; it has no Dock icon. The menu bar shows the ro
 
 ### A longer pause every four rounds
 
-A round is a focus session followed by its naturally completed break. The first three rounds use your selected standard break. The fourth uses a **10-minute break** in its place, then the pattern repeats: short, short, short, long on rounds **4, 8, 12, …**. Your saved standard break choice stays unchanged.
+A round is a focus session followed by its naturally completed break. The first three rounds use your selected standard break. The fourth uses your **long break** in its place (10 minutes by default; choose 5 to 60 in settings), then the pattern repeats: short, short, short, long on rounds **4, 8, 12, …**. Your saved standard break choice stays unchanged.
 
-Round progress appears as **`R:n`** in the menu bar and on the break screen. During focus or a break, it shows the current round; when idle, it shows the completed count, starting at `R:0`. For example, the menu can show `R:4 | 12:34` during the fourth focus session. Today's round count is kept if you quit and reopen the app, and starts again at `R:0` each new day. A round that finishes after midnight counts toward the new day. Ending a break with the emergency shortcut does not count as completing a round.
+Round progress appears as **`R:n`** in the menu bar and on the break screen. During focus or a break, it shows the current round; when idle, it shows the completed count, starting at `R:0`. For example, the menu can show `R:4 | 12:34` during the fourth focus session. Today's round count is kept if you quit and reopen the app, and resets right at midnight, even in the middle of a round: the round in progress becomes round 1 of the new day and keeps its break length. A round only counts once its full break is done.
 
 ### Reminders to look away and move
 
@@ -58,23 +72,23 @@ The first session always needs a manual **Start**. With **Loop off**, each later
 
 ### Emergency exit
 
-During a break, hold **Control + Option + Command + E** for **3 seconds** to return to the desktop. This leaves the app idle, plays no completion sound, does not complete a round, and does not restart Loop. Start again from the menu bar when ready, or click the circle with Loop off.
+During a break, hold **Control + Option + Command + E** for **3 seconds** to return to the desktop. The break is snoozed, not skipped: the menu bar shows **Snoozed**, and after your emergency snooze time (5 minutes by default; 1 to 30 in settings) the full break comes back. No completion sound plays, and the round counts only once that break is done.
 
 Fore2Break is a break reminder, not a security lock. macOS recovery controls, including Force Quit, remain available.
 
 ## A closer look
 
-**Choose your times and press Start.**
+**Click the menu bar indicator, choose your times, and press Start.**
 
-<img src="assets/setup.png" alt="Compact popup with focus choices, break choices, sound selection with Preview, Loop, and Start" width="320">
+<img src="assets/setup.png" alt="Settings popup with focus and break choices, steppers for the long break and emergency snooze, sound selection with Preview, Loop, and Start" width="320">
 
 **Take a break while the countdown runs.**
 
 ![Full-screen break countdown](assets/break.png)
 
-**Every fourth round gives you a 10-minute break.**
+**Every fourth round gives you a longer break, 10 minutes by default.**
 
-![Ten-minute long break with round progress and screen-break reminders](assets/break-long.png)
+![Long break with round progress and screen-break reminders](assets/break-long.png)
 
 **Keep round progress and the timer in view.**
 
@@ -116,7 +130,13 @@ RUN_UI_TESTS=1 ./test.sh
 
 These checks briefly show the actual break screens, so run them when you can pause other work. The app checks cover window behavior, Loop, emergency release, and completion-sound wiring.
 
-The standalone tests cover the timer and round cadence for every focus and break choice, the Loop activity gate, away detection, the call hold, and saving today's rounds and summary.
+The standalone tests cover the timer and round cadence for every focus and break choice, every long break and snooze length, the Loop activity gate, away detection, the call hold, and saving today's rounds and summary.
+
+The screenshots in `assets/` are rendered from the app's own views. To refresh them after a design change, build the app, then run:
+
+```sh
+dist/Fore2Break.app/Contents/MacOS/Fore2Break --render-previews assets
+```
 
 To install a local build, move `dist/Fore2Break.app` into **Applications**. Builds are locally signed and are not notarized by Apple. If macOS blocks opening the app, follow [Apple’s opening instructions](https://support.apple.com/en-us/102445).
 

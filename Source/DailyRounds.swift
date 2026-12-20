@@ -23,7 +23,8 @@ struct DailyRounds: Equatable {
     }
 
     /// A local calendar day such as "2026-11-02".
-    static func dayKey(for date: Date, calendar: Calendar = .current) -> String {
+    // UPDATE 2026-12-20: Uses the auto-updating calendar — so a time zone change (travel) moves midnight correctly.
+    static func dayKey(for date: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
@@ -35,6 +36,15 @@ struct DailyRounds: Equatable {
         day = today
         rounds = 0
         focusMinutes = 0
+        return true
+    }
+
+    // UPDATE 2026-12-20: One place to handle midnight — resets today's count and the round number right away, in any phase.
+    /// Call on every timer tick. Returns true when a new day started.
+    @discardableResult
+    mutating func startNewDayIfNeeded(today: String, engine: inout SessionEngine) -> Bool {
+        guard roll(to: today) else { return false }
+        engine.startNewDay()
         return true
     }
 
