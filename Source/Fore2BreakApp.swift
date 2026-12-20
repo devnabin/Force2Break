@@ -736,10 +736,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.terminate(nil)
     }
 
+    // UPDATE 2026-12-20: The popup is drawn through a real window, and the website's hero image (overview.png) is rendered too — so every screenshot shows the current app.
     private func renderPreviews(at path: String) {
         do {
             let folder = URL(fileURLWithPath: path, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // ImageRenderer can't draw text fields (they come out as blank boxes), so the popup
+            // is drawn by putting it in an off-screen window and copying the pixels.
+            @MainActor func snapshot<V: View>(_ content: V, size: CGSize, scale: CGFloat = 2) throws -> NSBitmapImageRep {
+                let host = NSHostingView(rootView: content.frame(width: size.width, height: size.height))
+                host.frame = NSRect(origin: .zero, size: size)
+                let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size),
+                                      styleMask: [.borderless], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = host
+                window.orderFrontRegardless()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.5)) // lets the number fields fill in
+                defer { window.orderOut(nil) }
+                guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale),
+                                                    pixelsHigh: Int(size.height * scale), bitsPerSample: 8,
+                                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                    colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+                else { throw NSError(domain: "Preview", code: 2) }
+                bitmap.size = size
+                host.cacheDisplay(in: host.bounds, to: bitmap)
+                return bitmap
+            }
+            @MainActor func saveSnapshot<V: View>(_ content: V, size: CGSize, name: String) throws {
+                try snapshot(content, size: size).representation(using: .png, properties: [:])!
+                    .write(to: folder.appendingPathComponent(name))
+            }
             @MainActor func save<V: View>(_ content: V, name: String, scale: Double = 1.5) throws {
                 let renderer = ImageRenderer(content: content)
                 renderer.scale = scale
@@ -752,7 +778,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.breakMinutes = 3
             model.loopEnabled = false
             model.breakSound = .defaultSound
-            try save(SetupView(model: model, save: {}), name: "setup.png", scale: 2)
+            model.longBreakMinutes = SessionEngine.defaultLongBreakMinutes
+            model.snoozeMinutes = SessionEngine.defaultSnoozeMinutes
+            try saveSnapshot(SetupView(model: model, save: {}), size: SetupView.size, name: "setup.png")
+            let setupImage = NSImage(size: SetupView.size)
+            setupImage.addRepresentation(try snapshot(SetupView(model: model, save: {}), size: SetupView.size))
             model.phase = .breaking
             model.roundNumber = 1
             model.completedRounds = 0
@@ -761,6 +791,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             model.breakDuration = 180
             try save(BreakView(model: model).frame(width: 1060, height: 750), name: "break.png")
             try save(BreakView(model: model).frame(width: 1060, height: 620), name: "break-compact.png", scale: 1)
+            let breakImage = NSImage(size: NSSize(width: 1060, height: 750))
+            breakImage.addRepresentation(try snapshot(BreakView(model: model), size: CGSize(width: 1060, height: 750)))
+            try saveSnapshot(OverviewArt(setup: setupImage, breakScreen: breakImage),
+                             size: OverviewArt.size, name: "overview.png")
             model.roundNumber = 4
             model.completedRounds = 3
             model.isLongBreak = true
@@ -1343,5 +1377,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         print("Fore2Break integration tests passed (\(count) checks).")
         isExiting = true
         NSApp.terminate(nil)
+    }
+}
+
+// UPDATE 2026-12-20: The website's hero image, built from real snapshots of the popup and the break screen.
+/// Used only by `--render-previews`; never shown in the running app.
+private struct OverviewArt: View {
+    static let size = CGSize(width: 1035, height: 622)
+    let setup: NSImage
+    let breakScreen: NSImage
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Palette.paper
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Brand()
+                    Spacer()
+                    Text("NATIVE MAC APP  ·  SWIFT + SWIFTUI").font(.system(size: 9, weight: .medium)).tracking(1.8)
+                        .foregroundStyle(Palette.muted)
+                }
+                Text("FOR THE BREAKS\nI USED TO SKIP").font(.system(size: 9, weight: .semibold)).tracking(2.2)
+                    .lineSpacing(5).foregroundStyle(Palette.muted).padding(.top, 70)
+                Text("Focus.\nThen actually\nstep away.").font(.system(size: 44, weight: .semibold)).tracking(-1.8)
+                    .lineSpacing(-4).foregroundStyle(Palette.ink).padding(.top, 22)
+                Text("A small app with a full-screen pause.\nNow with a long break and snooze you choose.")
+                    .font(.system(size: 12)).lineSpacing(6).foregroundStyle(Palette.muted).padding(.top, 22)
+                Spacer()
+                HStack {
+                    Text("20 MIN FOCUS  →  3 MIN BREAK")
+                    Spacer()
+                    Text("INTERFACE PREVIEWS RENDERED FROM THE APP")
+                }.font(.system(size: 8.5, weight: .medium)).tracking(1.6).foregroundStyle(Palette.muted)
+            }
+            .padding(.horizontal, 41).padding(.vertical, 38)
+
+            Image(nsImage: breakScreen).resizable().interpolation(.high)
+                .frame(width: 519, height: 367)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: Palette.ink.opacity(0.22), radius: 24, y: 14)
+                .offset(x: 472, y: 78)
+
+            VStack(spacing: 0) {
+                HStack(spacing: 6) {
+                    Circle().fill(Color(red: 0.93, green: 0.37, blue: 0.33))
+                    Circle().fill(Color(red: 0.96, green: 0.74, blue: 0.27))
+                    Circle().fill(Palette.ink.opacity(0.14))
+                    Spacer()
+                }.frame(height: 8).padding(.horizontal, 10).frame(height: 22)
+                Image(nsImage: setup).resizable().interpolation(.high)
+                    .frame(width: 200, height: 200 * SetupView.size.height / SetupView.size.width)
+            }
+            .frame(width: 200)
+            .background(Palette.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Palette.ink.opacity(0.1), lineWidth: 0.5))
+            .shadow(color: Palette.ink.opacity(0.25), radius: 22, y: 12)
+            .offset(x: 398, y: 182)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
     }
 }
