@@ -293,7 +293,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard engine.phase != .breaking else { return }
         resumeGate.cancel()
         circlePanel?.orderOut(nil)
-        if let setupWindow { setupWindow.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
+        // UPDATE 2026-12-20: Bring a minimized popup back from the Dock when settings are opened again.
+        if let setupWindow {
+            if setupWindow.isMiniaturized { setupWindow.deminiaturize(nil) }
+            setupWindow.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return
+        }
         model.focusMinutes = engine.focusMinutes
         model.breakMinutes = engine.breakMinutes
         // UPDATE 2026-12-20: Show the saved long break and snooze lengths when the popup opens.
@@ -301,8 +305,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.snoozeMinutes = engine.snoozeMinutes
         model.loopEnabled = loopEnabled
         model.breakSound = breakSound
-        let window = NSPanel(contentRect: NSRect(origin: .zero, size: SetupView.size), styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+        // UPDATE 2026-12-20: A normal window with a minimize button — the small utility panel only had a close button.
+        // Full screen is left off on purpose: the popup is a fixed-size form.
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: SetupView.size), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Fore2Break"
+        // UPDATE 2026-12-20: Hide the faint system title — the popup now shows its own Fore2Break title.
+        window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.level = .floating
         window.hidesOnDeactivate = false
@@ -324,13 +332,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateMenu()
     }
 
+    // UPDATE 2026-12-20: One place to put the popup away. Closes it instead of hiding it — so a minimized popup leaves the Dock too.
+    private func dismissSetupWindow() {
+        setupWindow?.close()
+        setupWindow = nil
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if sender === setupWindow { saveSettingsAndClose(); return false }
         return true
     }
 
+    // UPDATE 2026-12-20: Typed long break and snooze numbers are pulled into range before saving — so a typo never blocks the other settings.
     // UPDATE 2026-12-20: Also saves the long break and emergency snooze lengths.
     private func saveSettingsAndClose(start: Bool = false) {
+        model.longBreakMinutes = SessionEngine.clamp(model.longBreakMinutes, to: SessionEngine.longBreakRange)
+        model.snoozeMinutes = SessionEngine.clamp(model.snoozeMinutes, to: SessionEngine.snoozeRange)
         engine.updateSettings(focusMinutes: model.focusMinutes, breakMinutes: model.breakMinutes,
                               longBreakMinutes: model.longBreakMinutes, snoozeMinutes: model.snoozeMinutes)
         loopEnabled = model.loopEnabled
@@ -341,8 +358,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         preferences.set(engine.snoozeMinutes, forKey: "snoozeMinutes")
         preferences.set(loopEnabled, forKey: "loopEnabled")
         preferences.set(breakSound.rawValue, forKey: "breakSound")
-        setupWindow?.orderOut(nil)
-        setupWindow = nil
+        dismissSetupWindow()
         if engine.phase == .ready {
             if start { startFocus() } else { showCircle() }
         }
@@ -413,8 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         callHold.reset()
         awayDetector.reset(activityCount: activityCount(), now: now)
         circlePanel?.orderOut(nil)
-        setupWindow?.orderOut(nil)
-        setupWindow = nil
+        dismissSetupWindow()
         synchronizeModel(at: now)
         updateMenu()
     }
@@ -591,8 +606,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func beginBreak() {
         previousApplication = NSWorkspace.shared.frontmostApplication
         circlePanel?.orderOut(nil)
-        setupWindow?.orderOut(nil)
-        setupWindow = nil
+        dismissSetupWindow()
         // A break ends editing. Unsubmitted choices must not affect its cycle.
         model.focusMinutes = engine.focusMinutes
         model.breakMinutes = engine.breakMinutes
@@ -809,7 +823,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         tick()
         check(engine.phase == .ready && engine.completedRounds == 4, "long break completes round 4")
 
-        preferences.set(7, forKey: "longBreakMinutes")
+        // UPDATE 2026-12-20: Typed numbers: any value in range is kept, out-of-range values are pulled in on save.
+        showSettings(nil)
+        model.longBreakMinutes = 12
+        model.snoozeMinutes = 7
+        saveSettingsAndClose()
+        check(engine.longBreakMinutes == 12 && engine.snoozeMinutes == 7, "any typed number in range is saved")
+        showSettings(nil)
+        model.focusMinutes = 25
+        model.longBreakMinutes = 99
+        model.snoozeMinutes = 0
+        saveSettingsAndClose()
+        check(engine.longBreakMinutes == 60 && engine.snoozeMinutes == 1 && engine.focusMinutes == 25,
+              "out-of-range numbers are pulled into range and other settings still save")
+        check(preferences.integer(forKey: "longBreakMinutes") == 60 && preferences.integer(forKey: "snoozeMinutes") == 1,
+              "the in-range numbers are what gets saved")
+
+        preferences.set(0, forKey: "longBreakMinutes")
         preferences.set(99, forKey: "snoozeMinutes")
         let reopened = SessionEngine(longBreakMinutes: preferences.integer(forKey: "longBreakMinutes"),
                                      snoozeMinutes: preferences.integer(forKey: "snoozeMinutes"))
@@ -989,6 +1019,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         showSettings(nil)
         check(setupWindow?.isVisible == true, "setup is visible")
+        // UPDATE 2026-12-20: The popup can be minimized; full screen stays off.
+        check(setupWindow?.styleMask.contains(.miniaturizable) == true, "popup has a minimize button")
+        check(setupWindow?.collectionBehavior.contains(.fullScreenPrimary) == false, "popup does not go full screen")
         check(model.focusMinutes == 20 && model.breakMinutes == 3, "defaults")
         // UPDATE 2026-12-20: The new popup settings start at 10-minute long break and 5-minute snooze.
         check(model.longBreakMinutes == 10 && model.snoozeMinutes == 5, "long break and snooze defaults")
@@ -1012,6 +1045,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveSettingsAndClose(start: true)
         check(engine.phase == .focusing, "Start begins focus immediately")
         check(setupWindow == nil, "Start hides compact popup")
+        // UPDATE 2026-12-20: Starting focus closes the popup for real, so no popup is left behind in the Dock.
+        check(!NSApp.windows.contains { $0.title == "Fore2Break" && ($0.isVisible || $0.isMiniaturized) }, "no popup is left open or minimized")
         engine.reset()
         model.phase = .ready
         showCircle()

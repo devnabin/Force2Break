@@ -37,9 +37,96 @@ struct Brand: View {
     }
 }
 
+// UPDATE 2026-12-20: A small "type the minutes" field for the long break and emergency snooze — easier than picking from fixed buttons.
+/// Shows the allowed range when empty or out of range. Numbers outside the
+/// range are pulled into it when the user presses Return or saves.
+struct MinutesField: View {
+    let title: String
+    let range: ClosedRange<Int>
+    @Binding var value: Int
+    var help: String
+
+    // Holds the typed text, which may be empty or out of range while editing.
+    // (A plain object, not @State — this build setup has no SwiftUI macro plugin.)
+    final class Draft: ObservableObject { @Published var text = "" }
+    @StateObject private var draft = Draft()
+    private var text: String {
+        get { draft.text }
+        nonmutating set { draft.text = newValue }
+    }
+
+    private var isValid: Bool { Int(text).map(range.contains) ?? false }
+    private var placeholder: String { "\(range.lowerBound)–\(range.upperBound)" }
+
+    // UPDATE 2026-12-20: Redesigned as a stepper: − and + buttons with the minutes centered between them — the number used to sit off to one side and looked unfinished.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.system(size: 10, weight: .medium)).foregroundStyle(Palette.muted)
+                .lineLimit(1)
+            HStack(spacing: 0) {
+                stepButton("minus", by: -1)
+                Spacer(minLength: 2)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    TextField(placeholder, text: $draft.text)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 14, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: text.isEmpty ? 34 : text.count == 1 ? 11 : 20)
+                        .onSubmit {
+                            value = SessionEngine.clamp(value, to: range)
+                            text = String(value)
+                        }
+                        .accessibilityLabel("\(title) minutes")
+                    Text("min").font(.system(size: 9, weight: .medium)).foregroundStyle(Palette.muted)
+                }
+                Spacer(minLength: 2)
+                stepButton("plus", by: 1)
+            }
+            .padding(3).frame(height: 39)
+            .background(Color.white.opacity(0.9), in: Capsule())
+            .overlay(Capsule().stroke(isValid || text.isEmpty ? Palette.ink.opacity(0.08) : Palette.accent, lineWidth: 1))
+        }
+        .help("\(help) · \(range.lowerBound)–\(range.upperBound) minutes")
+        .onAppear { text = String(value) }
+        .onChange(of: draft.text) { newText in
+            // Keep digits only, at most 2, and pass every typed number up; saving pulls it into range.
+            let digits = String(newText.filter(\.isNumber).prefix(2))
+            if digits != newText { text = digits; return }
+            if let number = Int(digits) { value = SessionEngine.clamp(number, to: 0...99) }
+        }
+        .onChange(of: value) { newValue in
+            if Int(text) != newValue { text = String(newValue) }
+        }
+    }
+
+    /// A round − or + button. It fades out at the end of the range.
+    private func stepButton(_ symbol: String, by step: Int) -> some View {
+        let current = SessionEngine.clamp(value, to: range)
+        let next = current + step
+        let enabled = range.contains(next)
+        return Button {
+            withAnimation(.easeInOut(duration: 0.12)) { value = next }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .bold))
+                .frame(width: 31, height: 31)
+                .foregroundStyle(Palette.ink)
+                .background(Palette.ink.opacity(0.07), in: Circle())
+                .contentShape(Circle())
+        }.buttonStyle(.plain)
+            .disabled(!enabled)
+            .opacity(enabled ? 1 : 0.3)
+            .accessibilityLabel(step < 0 ? "Less \(title.lowercased())" : "More \(title.lowercased())")
+    }
+}
+
 struct SetupView: View {
+    // UPDATE 2026-12-20: Taller to fit the Fore2Break title at the top.
+    // UPDATE 2026-12-20: Shorter again — long break and snooze now share one row.
     // UPDATE 2026-12-20: Taller popup to fit the new long break and emergency snooze rows.
-    static let size = CGSize(width: 284, height: 528)
+    static let size = CGSize(width: 284, height: 506)
 
     @ObservedObject var model: AppModel
     var save: () -> Void
@@ -48,12 +135,19 @@ struct SetupView: View {
     // UPDATE 2026-12-20: Added rows for the long break and emergency snooze lengths, under the old ones.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            // UPDATE 2026-12-20: Added the Fore2Break logo and name as a title — the popup had no visible title.
+            Brand().frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 2)
+                .accessibilityAddTraits(.isHeader)
             durationRow(title: "Focus · minutes", options: SessionEngine.focusOptions, value: $model.focusMinutes)
             durationRow(title: "Break · minutes", options: SessionEngine.breakOptions, value: $model.breakMinutes)
-            durationRow(title: "Long break · 4th round · minutes", options: SessionEngine.longBreakOptions, value: $model.longBreakMinutes)
-                .help("How long the break is after every 4th round")
-            durationRow(title: "Emergency snooze · minutes", options: SessionEngine.snoozeOptions, value: $model.snoozeMinutes)
-                .help("After an emergency exit (⌃⌥⌘ E), the break comes back after this many minutes")
+            // UPDATE 2026-12-20: Long break and emergency snooze are typed numbers side by side in one row — keeps the popup short.
+            HStack(spacing: 10) {
+                MinutesField(title: "Long break", range: SessionEngine.longBreakRange, value: $model.longBreakMinutes,
+                             help: "Break length after every 4th round")
+                MinutesField(title: "Emergency snooze", range: SessionEngine.snoozeRange, value: $model.snoozeMinutes,
+                             help: "After an emergency exit (⌃⌥⌘ E), the break comes back after this many minutes")
+            }
             soundRow
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { model.loopEnabled.toggle() }
@@ -87,8 +181,9 @@ struct SetupView: View {
                 .background(Palette.ink, in: Capsule())
             }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
                 .help(model.phase == .ready ? "Start your focus timer and hide this popup" : "Apply these times to the next round")
+            // UPDATE 2026-12-20: Footer shows the typed long break pulled into range — so it never says "0-min".
             // UPDATE 2026-12-20: Footer follows the chosen long break length.
-            Text("Every 4th round includes a \(model.longBreakMinutes)-min break.")
+            Text("Every 4th round includes a \(SessionEngine.clamp(model.longBreakMinutes, to: SessionEngine.longBreakRange))-min break.")
                 .font(.system(size: 9)).foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
         }

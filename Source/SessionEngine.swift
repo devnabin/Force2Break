@@ -22,14 +22,21 @@ struct SessionEngine {
     static let breakOptions = [2, 3, 4, 5]
     static let defaultFocusMinutes = 20
     static let defaultBreakMinutes = 3
+    // UPDATE 2026-12-20: Long break is now any typed number from 5 to 60 minutes — the popup uses a number field instead of fixed buttons.
     // UPDATE 2026-12-20: Long break length is now a setting with these choices — users asked to change the fixed 10 minutes.
-    static let longBreakOptions = [8, 10, 15, 20]
+    static let longBreakRange = 5...60
     static let defaultLongBreakMinutes = 10
     static let longBreakCadence = 4
+    // UPDATE 2026-12-20: Emergency snooze is now any typed number from 1 to 30 minutes — the popup uses a number field instead of fixed buttons.
     // UPDATE 2026-12-20: Emergency snooze length is now a setting with these choices — instead of a fixed 5 minutes.
     // UPDATE 2026-12-20: How long an emergency exit pauses a break before it comes back — 5 minutes to finish up.
-    static let snoozeOptions = [2, 5, 10, 15]
+    static let snoozeRange = 1...30
     static let defaultSnoozeMinutes = 5
+
+    // UPDATE 2026-12-20: Pulls a typed number into the allowed range — so 0 or 200 becomes the nearest allowed value.
+    static func clamp(_ minutes: Int, to range: ClosedRange<Int>) -> Int {
+        min(max(minutes, range.lowerBound), range.upperBound)
+    }
 
     private(set) var focusMinutes: Int
     private(set) var breakMinutes: Int
@@ -67,9 +74,9 @@ struct SessionEngine {
             ? focusMinutes : Self.defaultFocusMinutes
         self.breakMinutes = Self.breakOptions.contains(breakMinutes)
             ? breakMinutes : Self.defaultBreakMinutes
-        self.longBreakMinutes = Self.longBreakOptions.contains(longBreakMinutes)
+        self.longBreakMinutes = Self.longBreakRange.contains(longBreakMinutes)
             ? longBreakMinutes : Self.defaultLongBreakMinutes
-        self.snoozeMinutes = Self.snoozeOptions.contains(snoozeMinutes)
+        self.snoozeMinutes = Self.snoozeRange.contains(snoozeMinutes)
             ? snoozeMinutes : Self.defaultSnoozeMinutes
     }
 
@@ -97,8 +104,8 @@ struct SessionEngine {
         let snooze = snoozeMinutes ?? self.snoozeMinutes
         guard Self.focusOptions.contains(focusMinutes),
               Self.breakOptions.contains(breakMinutes),
-              Self.longBreakOptions.contains(longBreak),
-              Self.snoozeOptions.contains(snooze) else {
+              Self.longBreakRange.contains(longBreak),
+              Self.snoozeRange.contains(snooze) else {
             return false
         }
         self.focusMinutes = focusMinutes

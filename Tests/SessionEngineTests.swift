@@ -340,26 +340,29 @@ enum SessionEngineTests {
         let defaults = SessionEngine()
         expect(defaults.longBreakMinutes == 10 && defaults.snoozeMinutes == 5,
                "Long break defaults to 10 minutes and snooze to 5")
-        expect(SessionEngine.longBreakOptions == [8, 10, 15, 20] && SessionEngine.snoozeOptions == [2, 5, 10, 15],
-               "Choices match the popup buttons")
-        let bad = SessionEngine(longBreakMinutes: 7, snoozeMinutes: 99)
+        // UPDATE 2026-12-20: Long break and snooze are typed numbers now, so test the allowed ranges and the clamp helper.
+        expect(SessionEngine.longBreakRange == 5...60 && SessionEngine.snoozeRange == 1...30,
+               "Ranges match the popup fields")
+        let bad = SessionEngine(longBreakMinutes: 0, snoozeMinutes: 99)
         expect(bad.longBreakMinutes == 10 && bad.snoozeMinutes == 5, "Bad saved values fall back to defaults")
+        expect(SessionEngine.clamp(0, to: 5...60) == 5 && SessionEngine.clamp(99, to: 5...60) == 60
+               && SessionEngine.clamp(12, to: 5...60) == 12, "Clamp pulls numbers into range")
 
         var engine = SessionEngine()
-        for longBreak in SessionEngine.longBreakOptions {
-            for snooze in SessionEngine.snoozeOptions {
+        for longBreak in SessionEngine.longBreakRange {
+            for snooze in SessionEngine.snoozeRange {
                 expect(engine.updateSettings(focusMinutes: 20, breakMinutes: 3, longBreakMinutes: longBreak, snoozeMinutes: snooze)
                        && engine.longBreakMinutes == longBreak && engine.snoozeMinutes == snooze,
-                       "Every long break and snooze choice is accepted")
+                       "Every long break and snooze number in range is accepted")
             }
         }
-        expect(!engine.updateSettings(focusMinutes: 20, breakMinutes: 3, longBreakMinutes: 9),
-               "An unsupported long break is rejected")
-        expect(!engine.updateSettings(focusMinutes: 10, breakMinutes: 2, snoozeMinutes: 1)
+        expect(!engine.updateSettings(focusMinutes: 20, breakMinutes: 3, longBreakMinutes: 61),
+               "A long break over 60 is rejected")
+        expect(!engine.updateSettings(focusMinutes: 10, breakMinutes: 2, snoozeMinutes: 0)
                && engine.focusMinutes == 20 && engine.breakMinutes == 3,
                "A bad snooze rejects the whole update")
         expect(engine.updateSettings(focusMinutes: 10, breakMinutes: 2)
-               && engine.longBreakMinutes == 20 && engine.snoozeMinutes == 15,
+               && engine.longBreakMinutes == 60 && engine.snoozeMinutes == 30,
                "Leaving out the new settings keeps them")
 
         // The 4th round uses the chosen long break; rounds 1-3 stay short.
