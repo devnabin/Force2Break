@@ -10,6 +10,9 @@ enum Palette {
 final class AppModel: ObservableObject {
     @Published var focusMinutes = 20
     @Published var breakMinutes = 3
+    // UPDATE 2026-12-20: Popup choices for the 4th-round long break and the emergency snooze.
+    @Published var longBreakMinutes = SessionEngine.defaultLongBreakMinutes
+    @Published var snoozeMinutes = SessionEngine.defaultSnoozeMinutes
     @Published var loopEnabled = false
     @Published var breakSound: BreakSound = .defaultSound
     @Published var phase: SessionEngine.Phase = .ready
@@ -35,16 +38,22 @@ struct Brand: View {
 }
 
 struct SetupView: View {
-    static let size = CGSize(width: 284, height: 404)
+    // UPDATE 2026-12-20: Taller popup to fit the new long break and emergency snooze rows.
+    static let size = CGSize(width: 284, height: 528)
 
     @ObservedObject var model: AppModel
     var save: () -> Void
     var preview: (BreakSound) -> Void = { _ in }
 
+    // UPDATE 2026-12-20: Added rows for the long break and emergency snooze lengths, under the old ones.
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
             durationRow(title: "Focus · minutes", options: SessionEngine.focusOptions, value: $model.focusMinutes)
             durationRow(title: "Break · minutes", options: SessionEngine.breakOptions, value: $model.breakMinutes)
+            durationRow(title: "Long break · 4th round · minutes", options: SessionEngine.longBreakOptions, value: $model.longBreakMinutes)
+                .help("How long the break is after every 4th round")
+            durationRow(title: "Emergency snooze · minutes", options: SessionEngine.snoozeOptions, value: $model.snoozeMinutes)
+                .help("After an emergency exit (⌃⌥⌘ E), the break comes back after this many minutes")
             soundRow
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) { model.loopEnabled.toggle() }
@@ -78,7 +87,8 @@ struct SetupView: View {
                 .background(Palette.ink, in: Capsule())
             }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
                 .help(model.phase == .ready ? "Start your focus timer and hide this popup" : "Apply these times to the next round")
-            Text("Every 4th round includes a 10-min break.")
+            // UPDATE 2026-12-20: Footer follows the chosen long break length.
+            Text("Every 4th round includes a \(model.longBreakMinutes)-min break.")
                 .font(.system(size: 9)).foregroundStyle(Palette.muted)
                 .frame(maxWidth: .infinity)
         }
@@ -184,7 +194,8 @@ struct BreakView: View {
                             Text("R: \(model.roundNumber)")
                                 .font(.system(size: 13, weight: .semibold, design: .monospaced))
                                 .foregroundStyle(Palette.accent)
-                            Text(model.isLongBreak ? "10-MIN LONG BREAK" : "SCREEN BREAK")
+                            // UPDATE 2026-12-20: Long break label shows its real length — it is a setting now.
+                            Text(model.isLongBreak ? "\(Int(model.breakDuration / 60))-MIN LONG BREAK" : "SCREEN BREAK")
                                 .font(.system(size: 9, weight: .medium)).tracking(1)
                                 .foregroundStyle(.white.opacity(0.65))
                         }.padding(.horizontal, 13).padding(.vertical, 9)
@@ -221,7 +232,9 @@ struct BreakView: View {
                     Spacer(minLength: 12)
                     Text(model.emergencyProgress > 0
                          ? "Emergency exit… keep holding \(Int(ceil(max(0, 3 - model.emergencyProgress * 3))))s"
-                         : "Emergency exit: hold ⌃⌥⌘ E for 3 seconds")
+                         // UPDATE 2026-12-20: Shows the snooze length chosen in settings.
+                         // UPDATE 2026-12-20: Tell the user the break comes back 5 minutes after an emergency exit.
+                         : "Emergency exit: hold ⌃⌥⌘ E for 3 seconds · break returns in \(model.snoozeMinutes) min")
                         .font(.system(size: 10, weight: model.emergencyProgress > 0 ? .medium : .regular))
                         .foregroundStyle(model.emergencyProgress > 0 ? Palette.accent : Color.white.opacity(0.3))
                 }.padding(inset)

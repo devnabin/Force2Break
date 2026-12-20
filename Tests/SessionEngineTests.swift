@@ -145,12 +145,14 @@ enum SessionEngineTests {
         checkRoundCadence(origin: origin)
         checkAbandonedRounds(origin: origin)
         checkLongBreakSettingsAndSleep(origin: origin)
+        checkSnooze(origin: origin)
+        checkCustomLengths(origin: origin)
 
         print("SessionEngine: \(assertions) assertions passed.")
     }
 
     static func checkRoundCadence(origin: Date) {
-        expect(SessionEngine.longBreakMinutes == 10 && SessionEngine.longBreakCadence == 4,
+        expect(SessionEngine.defaultLongBreakMinutes == 10 && SessionEngine.longBreakCadence == 4,
                "Every fourth completed round must have a 10-minute break")
 
         // Explicit schedules verify both the fourth and eighth round for every
@@ -290,6 +292,120 @@ enum SessionEngineTests {
         expect(fourth.completedRounds == 4 && fourth.currentRound == 4
                && fourth.upcomingRound == 5,
                "Only a naturally finished retry may advance to round five")
+    }
+
+    // UPDATE 2026-12-20: Tests for snoozing a break — emergency exit gives 5 minutes, then the full break returns.
+    static func checkSnooze(origin: Date) {
+        var engine = SessionEngine(focusMinutes: 10, breakMinutes: 3)
+        expect(!engine.snooze(now: origin) && engine.phase == .ready,
+               "Snooze must do nothing while ready")
+        engine.start(now: origin)
+        expect(!engine.snooze(now: origin) && !engine.isSnoozed,
+               "Snooze must do nothing during focus")
+        let breakStart = origin.addingTimeInterval(600)
+        engine.tick(now: breakStart)
+        let exitAt = breakStart.addingTimeInterval(60)
+        expect(engine.snooze(now: exitAt), "Snooze must work during a break")
+        expect(engine.phase == .focusing && engine.isSnoozed
+               && engine.deadline == exitAt.addingTimeInterval(300) && engine.completedRounds == 0,
+               "Snooze gives 5 minutes and does not finish the round")
+        expect(engine.tick(now: exitAt.addingTimeInterval(299)) == nil,
+               "The break must not return before 5 minutes")
+        let back = exitAt.addingTimeInterval(300)
+        expect(engine.tick(now: back) == .focusEnded && engine.phase == .breaking && !engine.isSnoozed,
+               "The break must return after 5 minutes")
+        expect(engine.phaseDuration == 180 && engine.deadline == back.addingTimeInterval(180),
+               "The returning break must be full length")
+        expect(engine.snooze(now: back.addingTimeInterval(10)) && engine.isSnoozed,
+               "A returned break can be snoozed again")
+        engine.reset()
+        expect(!engine.isSnoozed && engine.phase == .ready && engine.completedRounds == 0,
+               "Reset clears the snooze")
+
+        var fourth = SessionEngine(focusMinutes: 10, breakMinutes: 3)
+        let start = completeThreeRounds(&fourth, from: origin)
+        fourth.start(now: start)
+        fourth.tick(now: start.addingTimeInterval(600))
+        fourth.snooze(now: start.addingTimeInterval(601))
+        expect(fourth.isLongBreak && fourth.currentRound == 4,
+               "Snoozing a long break keeps round four")
+        fourth.tick(now: start.addingTimeInterval(901))
+        expect(fourth.phaseDuration == 600, "A snoozed long break returns as the full 10 minutes")
+        fourth.tick(now: start.addingTimeInterval(1_501))
+        expect(fourth.completedRounds == 4, "Finishing the returned break counts the round")
+    }
+
+    // UPDATE 2026-12-20: Tests for the new long break and emergency snooze length settings.
+    static func checkCustomLengths(origin: Date) {
+        let defaults = SessionEngine()
+        expect(defaults.longBreakMinutes == 10 && defaults.snoozeMinutes == 5,
+               "Long break defaults to 10 minutes and snooze to 5")
+        expect(SessionEngine.longBreakOptions == [8, 10, 15, 20] && SessionEngine.snoozeOptions == [2, 5, 10, 15],
+               "Choices match the popup buttons")
+        let bad = SessionEngine(longBreakMinutes: 7, snoozeMinutes: 99)
+        expect(bad.longBreakMinutes == 10 && bad.snoozeMinutes == 5, "Bad saved values fall back to defaults")
+
+        var engine = SessionEngine()
+        for longBreak in SessionEngine.longBreakOptions {
+            for snooze in SessionEngine.snoozeOptions {
+                expect(engine.updateSettings(focusMinutes: 20, breakMinutes: 3, longBreakMinutes: longBreak, snoozeMinutes: snooze)
+                       && engine.longBreakMinutes == longBreak && engine.snoozeMinutes == snooze,
+                       "Every long break and snooze choice is accepted")
+            }
+        }
+        expect(!engine.updateSettings(focusMinutes: 20, breakMinutes: 3, longBreakMinutes: 9),
+               "An unsupported long break is rejected")
+        expect(!engine.updateSettings(focusMinutes: 10, breakMinutes: 2, snoozeMinutes: 1)
+               && engine.focusMinutes == 20 && engine.breakMinutes == 3,
+               "A bad snooze rejects the whole update")
+        expect(engine.updateSettings(focusMinutes: 10, breakMinutes: 2)
+               && engine.longBreakMinutes == 20 && engine.snoozeMinutes == 15,
+               "Leaving out the new settings keeps them")
+
+        // The 4th round uses the chosen long break; rounds 1-3 stay short.
+        var custom = SessionEngine(focusMinutes: 10, breakMinutes: 2, longBreakMinutes: 15, snoozeMinutes: 2)
+        var now = origin
+        for _ in 1...3 {
+            custom.start(now: now)
+            now = now.addingTimeInterval(600)
+            custom.tick(now: now)
+            expect(custom.phaseDuration == 120 && !custom.isLongBreak, "Rounds 1-3 use the short break")
+            now = now.addingTimeInterval(120)
+            custom.tick(now: now)
+        }
+        custom.start(now: now)
+        now = now.addingTimeInterval(600)
+        custom.tick(now: now)
+        expect(custom.phaseDuration == 900 && custom.isLongBreak, "Round 4 uses the chosen 15-minute long break")
+
+        // Emergency snooze uses the chosen length, and the long break returns in full.
+        now = now.addingTimeInterval(30)
+        custom.snooze(now: now)
+        expect(custom.deadline == now.addingTimeInterval(120), "Snooze uses the chosen 2 minutes")
+        now = now.addingTimeInterval(120)
+        custom.tick(now: now)
+        expect(custom.phaseDuration == 900 && custom.isLongBreak, "The snoozed long break comes back as 15 minutes")
+
+        // Changing settings mid-round only affects the next round.
+        custom.updateSettings(focusMinutes: 10, breakMinutes: 2, longBreakMinutes: 8, snoozeMinutes: 10)
+        expect(custom.phaseDuration == 900 && custom.deadline == now.addingTimeInterval(900),
+               "Saving a new long break does not change the current one")
+        custom.snooze(now: now.addingTimeInterval(1))
+        expect(custom.deadline == now.addingTimeInterval(601), "A new snooze uses the newly saved length")
+        custom.tick(now: now.addingTimeInterval(601))
+        expect(custom.phaseDuration == 900, "The round keeps its own long break length")
+        custom.tick(now: now.addingTimeInterval(1_501))
+        expect(custom.completedRounds == 4, "The long break completes round 4")
+
+        // Round 8 uses the newly saved long break.
+        now = now.addingTimeInterval(2_000)
+        for _ in 5...7 {
+            custom.start(now: now); now = now.addingTimeInterval(600); custom.tick(now: now)
+            now = now.addingTimeInterval(120); custom.tick(now: now)
+        }
+        custom.start(now: now)
+        custom.tick(now: now.addingTimeInterval(600))
+        expect(custom.isLongBreak && custom.phaseDuration == 480, "Round 8 uses the new 8-minute long break")
     }
 
     static func checkLongBreakSettingsAndSleep(origin: Date) {

@@ -133,7 +133,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     func applicationDidFinishLaunching(_ notification: Notification) {
         let focus = preferences.object(forKey: "focusMinutes") as? Int ?? 20
         let pause = preferences.object(forKey: "breakMinutes") as? Int ?? 3
-        engine = SessionEngine(focusMinutes: focus, breakMinutes: pause)
+        // UPDATE 2026-12-20: Load the saved long break and emergency snooze lengths — new settings in the popup.
+        let longBreak = preferences.object(forKey: "longBreakMinutes") as? Int ?? SessionEngine.defaultLongBreakMinutes
+        let snooze = preferences.object(forKey: "snoozeMinutes") as? Int ?? SessionEngine.defaultSnoozeMinutes
+        engine = SessionEngine(focusMinutes: focus, breakMinutes: pause, longBreakMinutes: longBreak, snoozeMinutes: snooze)
         // Keep today's rounds across relaunches; a new day starts at zero.
         dailyRounds = DailyRounds(day: preferences.string(forKey: "roundsDay") ?? todayKey(),
                                   rounds: preferences.integer(forKey: "roundsToday"),
@@ -143,6 +146,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveDailyRounds()
         model.focusMinutes = engine.focusMinutes
         model.breakMinutes = engine.breakMinutes
+        model.longBreakMinutes = engine.longBreakMinutes
+        model.snoozeMinutes = engine.snoozeMinutes
         synchronizeModel(at: now)
         loopEnabled = preferences.bool(forKey: "loopEnabled")
         model.loopEnabled = loopEnabled
@@ -291,6 +296,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let setupWindow { setupWindow.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true); return }
         model.focusMinutes = engine.focusMinutes
         model.breakMinutes = engine.breakMinutes
+        // UPDATE 2026-12-20: Show the saved long break and snooze lengths when the popup opens.
+        model.longBreakMinutes = engine.longBreakMinutes
+        model.snoozeMinutes = engine.snoozeMinutes
         model.loopEnabled = loopEnabled
         model.breakSound = breakSound
         let window = NSPanel(contentRect: NSRect(origin: .zero, size: SetupView.size), styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
@@ -321,12 +329,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         return true
     }
 
+    // UPDATE 2026-12-20: Also saves the long break and emergency snooze lengths.
     private func saveSettingsAndClose(start: Bool = false) {
-        engine.updateSettings(focusMinutes: model.focusMinutes, breakMinutes: model.breakMinutes)
+        engine.updateSettings(focusMinutes: model.focusMinutes, breakMinutes: model.breakMinutes,
+                              longBreakMinutes: model.longBreakMinutes, snoozeMinutes: model.snoozeMinutes)
         loopEnabled = model.loopEnabled
         breakSound = model.breakSound
         preferences.set(engine.focusMinutes, forKey: "focusMinutes")
         preferences.set(engine.breakMinutes, forKey: "breakMinutes")
+        preferences.set(engine.longBreakMinutes, forKey: "longBreakMinutes")
+        preferences.set(engine.snoozeMinutes, forKey: "snoozeMinutes")
         preferences.set(loopEnabled, forKey: "loopEnabled")
         preferences.set(breakSound.rawValue, forKey: "breakSound")
         setupWindow?.orderOut(nil)
@@ -421,6 +433,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func tick() {
         let instant = now
         checkForAway(at: instant)
+        // UPDATE 2026-12-20: Reset today's count at midnight in every phase — before, it only reset while idle, so a round running at 12 a.m. kept yesterday's count.
+        if dailyRounds.startNewDayIfNeeded(today: todayKey(), engine: &engine) {
+            saveDailyRounds()
+        }
         let transition = holdBreakForCall(at: instant) ? nil : engine.tick(now: instant)
         synchronizeModel(at: instant)
         if transition == .focusEnded { beginBreak() }
@@ -433,13 +449,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             // Only a naturally completed countdown signals a return to work.
             // Emergency exit also restores the desktop, but must stay silent.
             if breakSound != .none { playBreakCompletionSound(breakSound) }
-        }
-        // Past midnight while idle: start the new day at zero. A round still
-        // running at midnight is handled when it finishes (see breakEnded).
-        if engine.phase == .ready, dailyRounds.roll(to: todayKey()) {
-            engine.restoreCompletedRounds(0)
-            saveDailyRounds()
-            synchronizeModel(at: instant)
         }
         if engine.phase == .ready, setupWindow == nil, loopEnabled || awayResumePending, resumeGate.isArmed,
            resumeGate.consume(activityCount: activityCount()) {
@@ -532,6 +541,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             setMenuBarIcon("call") { MenuBarIcon.symbol("phone.fill", description: "On a call") }
             statusItem.button?.toolTip = "Fore2Break · your break starts when the call ends, or in \(limit)"
             stateItem.title = "\(round) · Break waits for your call · at most \(limit)"
+        // UPDATE 2026-12-20: Show "Snoozed" after an emergency exit — so the user knows the break returns soon.
+        case .focusing where engine.isSnoozed:
+            let remaining = BreakView.timeString(engine.remainingSeconds(now: now))
+            statusItem.button?.title = " \(remaining) \(label)"
+            setMenuBarIcon("snoozed") { MenuBarIcon.symbol("hourglass", description: "Break snoozed") }
+            statusItem.button?.toolTip = "Fore2Break · \(round) · break snoozed, it comes back in \(remaining)"
+            stateItem.title = "\(round) · Break snoozed · back in \(remaining)"
         case .focusing:
             let remaining = BreakView.timeString(engine.remainingSeconds(now: now))
             statusItem.button?.title = " \(remaining) \(label)"
@@ -539,13 +555,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             let step = Int((focusProgress * 50).rounded(.down))
             setMenuBarIcon("ring-\(step)") { MenuBarIcon.ring(progress: Double(step) / 50) }
             statusItem.button?.toolTip = "Fore2Break · \(round) · break in \(remaining)"
-            stateItem.title = "\(round) · Focusing · \(engine.isLongBreak ? "10-min long break next" : "break in " + remaining)"
+            // UPDATE 2026-12-20: Long break length in the menu comes from the settings.
+            stateItem.title = "\(round) · Focusing · \(engine.isLongBreak ? "\(engine.activeBreakMinutes ?? engine.longBreakMinutes)-min long break next" : "break in " + remaining)"
         case .breaking:
             let remaining = BreakView.timeString(engine.remainingSeconds(now: now))
             statusItem.button?.title = " \(remaining) \(label)"
             setMenuBarIcon("break") { MenuBarIcon.symbol("leaf.fill", description: "On a break") }
             statusItem.button?.toolTip = "Fore2Break · \(round) · \(engine.isLongBreak ? "Long break" : "Break")"
-            stateItem.title = "\(round) · \(engine.isLongBreak ? "10-minute long break" : "Taking a break")"
+            // UPDATE 2026-12-20: Long break length in the menu comes from the settings.
+            stateItem.title = "\(round) · \(engine.isLongBreak ? "\(engine.activeBreakMinutes ?? engine.longBreakMinutes)-minute long break" : "Taking a break")"
         }
         todayItem.title = dailyRounds.summary
         settingsItem.isEnabled = engine.phase != .breaking
@@ -578,6 +596,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // A break ends editing. Unsubmitted choices must not affect its cycle.
         model.focusMinutes = engine.focusMinutes
         model.breakMinutes = engine.breakMinutes
+        // UPDATE 2026-12-20: Reset unsaved long break/snooze edits too — the break screen shows the saved snooze length.
+        model.longBreakMinutes = engine.longBreakMinutes
+        model.snoozeMinutes = engine.snoozeMinutes
         model.loopEnabled = loopEnabled
         model.breakSound = breakSound
         model.breakDuration = engine.phaseDuration ?? Double(engine.breakMinutes * 60)
@@ -642,10 +663,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.presentationOptions = previousPresentation
     }
 
+    // UPDATE 2026-12-20: Emergency exit now gives 5 extra minutes, then the break comes back — before, it stopped the timer for good.
     private func emergencyExit() {
         resumeGate.cancel()
         awayResumePending = false
-        engine.reset()
+        callHold.reset()
+        awayDetector.reset(activityCount: activityCount(), now: now)
+        if !engine.snooze(now: now) { engine.reset() }
         synchronizeModel(at: now)
         finishBreak(allowAutomaticResume: false)
         updateMenu()
@@ -728,6 +752,198 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.terminate(nil)
     }
 
+    // UPDATE 2026-12-20: Integration tests for the long break and emergency snooze settings in the popup.
+    private func runCustomLengthTests(_ check: (Bool, String) -> Void) {
+        engine = SessionEngine()
+        dailyRounds = DailyRounds(day: todayKey())
+        loopEnabled = false
+        resumeGate.cancel()
+        showSettings(nil)
+        check(model.longBreakMinutes == 10 && model.snoozeMinutes == 5, "popup shows default long break and snooze")
+        model.focusMinutes = 10
+        model.breakMinutes = 2
+        model.longBreakMinutes = 15
+        model.snoozeMinutes = 2
+        model.loopEnabled = false
+        saveSettingsAndClose()
+        check(engine.longBreakMinutes == 15 && engine.snoozeMinutes == 2, "saving applies long break and snooze")
+        check(preferences.integer(forKey: "longBreakMinutes") == 15 && preferences.integer(forKey: "snoozeMinutes") == 2,
+              "long break and snooze are saved")
+        showSettings(nil)
+        check(model.longBreakMinutes == 15 && model.snoozeMinutes == 2, "reopening the popup shows saved values")
+        model.longBreakMinutes = 20
+        model.snoozeMinutes = 10
+        saveSettingsAndClose(start: false)
+        showSettings(nil)
+        model.longBreakMinutes = 15
+        model.snoozeMinutes = 2
+        saveSettingsAndClose()
+
+        for _ in 1...3 {
+            startFocus()
+            testAdvance += 601
+            tick()
+            check(engine.phaseDuration == 120 && !model.isLongBreak, "rounds 1-3 keep the short break")
+            testAdvance += 121
+            tick()
+        }
+        showSettings(nil)
+        model.longBreakMinutes = 8
+        startFocus()
+        check(setupWindow == nil, "starting focus closes the popup")
+        testAdvance += 601
+        tick()
+        check(engine.phaseDuration == 900 && model.isLongBreak && model.breakDuration == 900, "round 4 uses the chosen 15-minute long break")
+        check(model.longBreakMinutes == 15, "an unsaved long break edit is thrown away")
+        check(stateItem.title.contains("15-minute long break"), "menu shows the chosen long break length")
+        check(model.snoozeMinutes == 2, "break screen knows the chosen snooze length")
+        emergencyExit()
+        check(engine.isSnoozed && engine.phaseDuration == 120, "emergency exit uses the chosen 2-minute snooze")
+        testAdvance += 119
+        tick()
+        check(engine.phase == .focusing, "break does not return before the chosen snooze ends")
+        testAdvance += 2
+        tick()
+        check(engine.phase == .breaking && engine.phaseDuration == 900, "long break returns in full after the snooze")
+        testAdvance += 901
+        tick()
+        check(engine.phase == .ready && engine.completedRounds == 4, "long break completes round 4")
+
+        preferences.set(7, forKey: "longBreakMinutes")
+        preferences.set(99, forKey: "snoozeMinutes")
+        let reopened = SessionEngine(longBreakMinutes: preferences.integer(forKey: "longBreakMinutes"),
+                                     snoozeMinutes: preferences.integer(forKey: "snoozeMinutes"))
+        check(reopened.longBreakMinutes == 10 && reopened.snoozeMinutes == 5, "bad saved values fall back to defaults")
+    }
+
+    // UPDATE 2026-12-20: Integration tests for 12 a.m. — today's count must reset at midnight in every state, not only when idle.
+    private func runMidnightTests(_ check: (Bool, String) -> Void) {
+        var fakeDay = "2026-12-20"
+        todayKey = { fakeDay }
+        engine = SessionEngine()
+        dailyRounds = DailyRounds(day: fakeDay)
+        loopEnabled = false
+        model.loopEnabled = false
+        resumeGate.cancel()
+        func completeRound() {
+            startFocus()
+            testAdvance += Double(engine.focusMinutes * 60) + 1
+            tick()
+            testAdvance += (engine.phaseDuration ?? 0) + 1
+            tick()
+        }
+        func isFreshDay(_ message: String) {
+            check(dailyRounds.day == fakeDay && dailyRounds.rounds == 0 && dailyRounds.focusMinutes == 0, "\(message): count is zero")
+            check(engine.completedRounds == 0 && todayItem.title == "Today: no rounds yet", "\(message): menu says no rounds yet")
+            check(preferences.string(forKey: "roundsDay") == fakeDay && preferences.integer(forKey: "roundsToday") == 0, "\(message): new day is saved")
+        }
+
+        completeRound(); completeRound()
+        check(dailyRounds.rounds == 2 && engine.completedRounds == 2, "midnight setup: two rounds today")
+
+        // 1. Midnight while idle.
+        fakeDay = "2026-12-21"
+        tick()
+        isFreshDay("midnight while idle")
+        check(statusItem.button?.title.hasSuffix(" F1B") == true, "midnight while idle: next round is 1")
+
+        // 2. Midnight in the middle of focus: resets right away, focus keeps going.
+        completeRound(); completeRound()
+        startFocus()
+        let focusDeadline = engine.deadline
+        testAdvance += 600
+        fakeDay = "2026-12-22"
+        tick()
+        check(engine.phase == .focusing && engine.deadline == focusDeadline, "midnight during focus: timer keeps going")
+        isFreshDay("midnight during focus")
+        check(model.roundNumber == 1 && statusItem.button?.title.hasSuffix(" F1B") == true, "midnight during focus: shows round 1")
+        testAdvance += 601
+        tick()
+        testAdvance += 181
+        tick()
+        check(dailyRounds.rounds == 1 && engine.completedRounds == 1 && dailyRounds.focusMinutes == 20,
+              "a round crossing midnight is the new day's first round")
+
+        // 3. Midnight during a break: resets, but the break is not cut short.
+        startFocus()
+        testAdvance += 1201
+        tick()
+        let breakDeadline = engine.deadline
+        fakeDay = "2026-12-23"
+        tick()
+        check(engine.phase == .breaking && engine.deadline == breakDeadline && !breakWindows.isEmpty, "midnight during break: break keeps going")
+        isFreshDay("midnight during break")
+        check(model.roundNumber == 1, "midnight during break: shows round 1")
+        testAdvance += 181
+        tick()
+        check(dailyRounds.rounds == 1 && engine.completedRounds == 1, "break finishing after midnight counts once")
+
+        // 4. Midnight during a long break: still the full 10 minutes.
+        completeRound(); completeRound()
+        startFocus()
+        testAdvance += 1201
+        tick()
+        check(engine.phaseDuration == 600 && model.isLongBreak, "round four gets the long break")
+        fakeDay = "2026-12-24"
+        tick()
+        isFreshDay("midnight during long break")
+        check(engine.phase == .breaking && engine.phaseDuration == 600 && model.isLongBreak, "midnight keeps the earned long break")
+        testAdvance += 601
+        tick()
+        check(dailyRounds.rounds == 1 && engine.completedRounds == 1, "long break after midnight counts as round 1")
+        startFocus()
+        testAdvance += 1201
+        tick()
+        check(engine.phaseDuration == 180 && !model.isLongBreak, "the next round after midnight has a short break")
+        testAdvance += 181
+        tick()
+
+        // 5. Midnight during an emergency snooze.
+        startFocus()
+        testAdvance += 1201
+        tick()
+        emergencyExit()
+        fakeDay = "2026-12-25"
+        tick()
+        check(engine.isSnoozed, "midnight during snooze: still snoozed")
+        isFreshDay("midnight during snooze")
+        testAdvance += Double(engine.snoozeMinutes * 60) + 1
+        tick()
+        check(engine.phase == .breaking, "snoozed break comes back after midnight")
+        testAdvance += 181
+        tick()
+        check(dailyRounds.rounds == 1 && engine.completedRounds == 1, "snoozed round counts for the new day")
+
+        // 6. Mac asleep across midnight during focus.
+        completeRound()
+        startFocus()
+        testAdvance += 8 * 3600
+        fakeDay = "2026-12-26"
+        wokeUp()
+        check(engine.phase == .breaking && engine.phaseDuration == 180, "waking after midnight starts a full break")
+        isFreshDay("asleep across midnight")
+        testAdvance += 181
+        tick()
+        check(dailyRounds.rounds == 1, "the round that slept across midnight counts once")
+
+        // 7. Several days skipped while idle.
+        completeRound()
+        fakeDay = "2026-12-29"
+        tick()
+        isFreshDay("several days later")
+
+        // 8. Many ticks after midnight never reset twice.
+        completeRound()
+        for _ in 0..<5 { tick() }
+        check(dailyRounds.rounds == 1 && engine.completedRounds == 1, "later ticks on the same day keep the count")
+
+        // 9. Reopening the app after midnight starts at zero.
+        preferences.set("2026-12-28", forKey: "roundsDay")
+        preferences.set(6, forKey: "roundsToday")
+        var reopened = DailyRounds(day: preferences.string(forKey: "roundsDay")!, rounds: preferences.integer(forKey: "roundsToday"))
+        check(reopened.roll(to: todayKey()) && reopened.rounds == 0, "reopening on a new day starts at zero")
+    }
+
     private func testBreakSound() {
         let sound = BreakSound.developer
         let duration = breakCompletionSound.duration(for: sound)
@@ -774,6 +990,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         showSettings(nil)
         check(setupWindow?.isVisible == true, "setup is visible")
         check(model.focusMinutes == 20 && model.breakMinutes == 3, "defaults")
+        // UPDATE 2026-12-20: The new popup settings start at 10-minute long break and 5-minute snooze.
+        check(model.longBreakMinutes == 10 && model.snoozeMinutes == 5, "long break and snooze defaults")
         check(!loopEnabled && !model.loopEnabled, "Loop defaults off")
         check(breakSound == .defaultSound && model.breakSound == .defaultSound, "sound defaults to the standard chime")
         check(BreakSound(preference: "unknown") == .defaultSound, "invalid sound preferences use the default")
@@ -846,7 +1064,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         NSApp.sendEvent(down)
         emergencyStarted = continuousClock.now.advanced(by: .seconds(-3.1))
         tick()
-        check(engine.phase == .ready && breakWindows.isEmpty, "emergency exit restores desktop")
+        // UPDATE 2026-12-20: Emergency exit now snoozes the break for 5 minutes, then the same full break comes back.
+        check(engine.phase == .focusing && engine.isSnoozed && breakWindows.isEmpty, "emergency exit restores desktop and snoozes")
+        check(engine.phaseDuration == Double(engine.snoozeMinutes * 60), "emergency snooze lasts 5 minutes")
+        testAdvance += Double(engine.snoozeMinutes * 60) + 1
+        tick()
+        check(engine.phase == .breaking && !engine.isSnoozed && !breakWindows.isEmpty, "break comes back after the snooze")
+        check(engine.phaseDuration == 180, "returning break is full length")
+        engine.reset()
+        synchronizeModel(at: now)
+        finishBreak(allowAutomaticResume: false)
 
         showSettings(nil)
         model.focusMinutes = 15
@@ -914,12 +1141,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveSettingsAndClose(start: true)
         testAdvance += 901
         tick()
+        // UPDATE 2026-12-20: Emergency exit now snoozes, so check the snooze and its return before going back to idle.
+        let loopBreakLength = engine.phaseDuration
         emergencyExit()
-        check(engine.phase == .ready && !resumeGate.isArmed, "emergency exit never arms Loop")
+        check(engine.phase == .focusing && engine.isSnoozed && !resumeGate.isArmed, "emergency exit snoozes and never arms Loop")
         simulatedActivity += 1
         tick()
-        check(engine.phase == .ready, "emergency release remains idle despite activity")
+        check(engine.phase == .focusing && engine.isSnoozed, "activity does not cancel the snooze")
         check(circlePanel?.isVisible != true, "Loop emergency recovery has no floating circle")
+        testAdvance += Double(engine.snoozeMinutes * 60) + 1
+        tick()
+        check(engine.phase == .breaking && engine.phaseDuration == loopBreakLength, "snoozed Loop break returns at full length")
+        engine.reset()
+        synchronizeModel(at: now)
+        finishBreak(allowAutomaticResume: false)
+        check(engine.phase == .ready && !resumeGate.isArmed, "abandoned break never arms Loop")
         let completedBeforeRecovery = engine.completedRounds
         startFromMenu()
         check(engine.phase == .focusing, "Loop can be restarted from the menu without a circle")
@@ -963,6 +1199,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 tick()
                 emergencyExit()
                 check(soundPlayCount == before + 1, "emergency exit is silent in both modes")
+                // UPDATE 2026-12-20: Clear the snooze so the next loop starts from idle.
+                engine.reset()
+                synchronizeModel(at: now)
             }
         }
         for looping in [false, true] {
@@ -1015,6 +1254,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.loopEnabled = true
         saveSettingsAndClose()
         check(circlePanel?.isVisible != true && !resumeGate.isArmed, "Loop settings-close stays idle without a circle")
+        runMidnightTests(check)
+        runCustomLengthTests(check)
         print("Fore2Break integration tests passed (\(count) checks).")
         isExiting = true
         NSApp.terminate(nil)

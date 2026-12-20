@@ -22,34 +22,55 @@ struct SessionEngine {
     static let breakOptions = [2, 3, 4, 5]
     static let defaultFocusMinutes = 20
     static let defaultBreakMinutes = 3
-    static let longBreakMinutes = 10
+    // UPDATE 2026-12-20: Long break length is now a setting with these choices — users asked to change the fixed 10 minutes.
+    static let longBreakOptions = [8, 10, 15, 20]
+    static let defaultLongBreakMinutes = 10
     static let longBreakCadence = 4
+    // UPDATE 2026-12-20: Emergency snooze length is now a setting with these choices — instead of a fixed 5 minutes.
+    // UPDATE 2026-12-20: How long an emergency exit pauses a break before it comes back — 5 minutes to finish up.
+    static let snoozeOptions = [2, 5, 10, 15]
+    static let defaultSnoozeMinutes = 5
 
     private(set) var focusMinutes: Int
     private(set) var breakMinutes: Int
+    // UPDATE 2026-12-20: Saved long break and emergency snooze lengths — chosen in the settings popup.
+    private(set) var longBreakMinutes: Int
+    private(set) var snoozeMinutes: Int
     private(set) var phase: Phase = .ready
     private(set) var deadline: Date?
     private(set) var phaseStartedAt: Date?
     private(set) var phaseDuration: TimeInterval?
     private(set) var completedRounds = 0
+    // UPDATE 2026-12-20: True while a break is paused by an emergency exit — so the menu can say "Snoozed".
+    private(set) var isSnoozed = false
 
     /// A round consists of focus followed by a naturally completed break.
     /// Ready displays the completed round; an active phase displays its round.
     var currentRound: Int { phase == .ready ? completedRounds : upcomingRound }
     var upcomingRound: Int { completedRounds + 1 }
+    // UPDATE 2026-12-20: Long break is now remembered per round — its length is a setting, so the length alone can't tell us.
+    // UPDATE 2026-12-20: Long break now follows the round's saved break length — so a long break stays long even if a new day restarts the count mid-round.
     var isLongBreak: Bool {
-        phase != .ready && upcomingRound.isMultiple(of: Self.longBreakCadence)
+        phase != .ready && activeIsLongBreak
     }
 
     // A cycle keeps its break length even if the saved settings change.
     private(set) var activeBreakMinutes: Int?
+    private(set) var activeIsLongBreak = false
 
+    // UPDATE 2026-12-20: Also accepts the long break and snooze lengths — bad saved values fall back to the defaults.
     /// Invalid persisted settings safely fall back to the respective defaults.
-    init(focusMinutes: Int = 20, breakMinutes: Int = 3) {
+    init(focusMinutes: Int = 20, breakMinutes: Int = 3,
+         longBreakMinutes: Int = SessionEngine.defaultLongBreakMinutes,
+         snoozeMinutes: Int = SessionEngine.defaultSnoozeMinutes) {
         self.focusMinutes = Self.focusOptions.contains(focusMinutes)
             ? focusMinutes : Self.defaultFocusMinutes
         self.breakMinutes = Self.breakOptions.contains(breakMinutes)
             ? breakMinutes : Self.defaultBreakMinutes
+        self.longBreakMinutes = Self.longBreakOptions.contains(longBreakMinutes)
+            ? longBreakMinutes : Self.defaultLongBreakMinutes
+        self.snoozeMinutes = Self.snoozeOptions.contains(snoozeMinutes)
+            ? snoozeMinutes : Self.defaultSnoozeMinutes
     }
 
     /// Restores a saved completed-round count, such as today's rounds after the
@@ -61,24 +82,39 @@ struct SessionEngine {
         return true
     }
 
+    // UPDATE 2026-12-20: Lets midnight reset the count at any time, even mid-round — before, the reset waited until the round ended.
+    /// The round in progress becomes round 1 of the new day and keeps its break length.
+    mutating func startNewDay() {
+        completedRounds = 0
+    }
+
+    // UPDATE 2026-12-20: Can also change the long break and snooze lengths; leaving them out keeps the current ones.
     /// Updates the next cycle's settings atomically without changing this cycle.
     @discardableResult
-    mutating func updateSettings(focusMinutes: Int, breakMinutes: Int) -> Bool {
+    mutating func updateSettings(focusMinutes: Int, breakMinutes: Int,
+                                 longBreakMinutes: Int? = nil, snoozeMinutes: Int? = nil) -> Bool {
+        let longBreak = longBreakMinutes ?? self.longBreakMinutes
+        let snooze = snoozeMinutes ?? self.snoozeMinutes
         guard Self.focusOptions.contains(focusMinutes),
-              Self.breakOptions.contains(breakMinutes) else {
+              Self.breakOptions.contains(breakMinutes),
+              Self.longBreakOptions.contains(longBreak),
+              Self.snoozeOptions.contains(snooze) else {
             return false
         }
         self.focusMinutes = focusMinutes
         self.breakMinutes = breakMinutes
+        self.longBreakMinutes = longBreak
+        self.snoozeMinutes = snooze
         return true
     }
 
+    // UPDATE 2026-12-20: The 4th round uses the saved long break length instead of a fixed 10 minutes.
     /// Starts only from ready. Repeated clicks cannot extend an active session.
     @discardableResult
     mutating func start(now: Date) -> Bool {
         guard phase == .ready else { return false }
-        activeBreakMinutes = upcomingRound.isMultiple(of: Self.longBreakCadence)
-            ? Self.longBreakMinutes : breakMinutes
+        activeIsLongBreak = upcomingRound.isMultiple(of: Self.longBreakCadence)
+        activeBreakMinutes = activeIsLongBreak ? longBreakMinutes : breakMinutes
         begin(.focusing, duration: TimeInterval(focusMinutes * 60), now: now)
         return true
     }
@@ -96,7 +132,9 @@ struct SessionEngine {
         case .ready:
             return nil
         case .focusing:
+            // UPDATE 2026-12-20: A snoozed break comes back at its full length — snoozing must not shorten it.
             let duration = TimeInterval((activeBreakMinutes ?? breakMinutes) * 60)
+            isSnoozed = false
             begin(.breaking, duration: duration, now: now)
             return .focusEnded
         case .breaking:
@@ -115,12 +153,27 @@ struct SessionEngine {
     /// Explicitly abandons the current cycle, preserving settings and completed
     /// rounds. An abandoned fourth round therefore retries its long break.
     /// The normal break UI should not expose this as a skip action.
+    // UPDATE 2026-12-20: Reset also clears the snooze flag — an abandoned cycle has nothing left to snooze.
     mutating func reset() {
+        isSnoozed = false
         phase = .ready
         deadline = nil
         phaseStartedAt = nil
         phaseDuration = nil
         activeBreakMinutes = nil
+        activeIsLongBreak = false
+    }
+
+    // UPDATE 2026-12-20: Snooze length now comes from the settings instead of a fixed 5 minutes.
+    // UPDATE 2026-12-20: Emergency exit now pauses the break for 5 minutes instead of stopping the timer — before, the timer just stopped and no break came back.
+    /// Only works during a break. The round stays unfinished and keeps its break
+    /// length, so the same full break starts again when the 5 minutes are up.
+    @discardableResult
+    mutating func snooze(now: Date) -> Bool {
+        guard phase == .breaking else { return false }
+        isSnoozed = true
+        begin(.focusing, duration: TimeInterval(snoozeMinutes * 60), now: now)
+        return true
     }
 
     private mutating func begin(_ phase: Phase, duration: TimeInterval, now: Date) {
