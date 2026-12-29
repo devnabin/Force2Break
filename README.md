@@ -8,9 +8,22 @@ So I decided to vibe code **Fore2Break** with AI assistance. It’s a small nati
 
 ![Fore2Break: choose a focus time, work, then take a screen break](assets/overview.png)
 
-[What's new](#whats-new-in-22) · [How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
+[Download](#download) · [What's new](#whats-new-in-22) · [How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+## Download
+
+Get the ready-made app from the **[latest release](https://github.com/devnabin/Force2Break/releases/latest)**. It needs **macOS 13 or later** and runs on Apple silicon and Intel Macs.
+
+| File | How to install |
+| --- | --- |
+| **[Fore2Break-2.2.dmg](https://github.com/devnabin/Force2Break/releases/download/v2.2/Fore2Break-2.2.dmg)** | Open it and drag **Fore2Break** into **Applications**. |
+| **[Fore2Break-2.2.zip](https://github.com/devnabin/Force2Break/releases/download/v2.2/Fore2Break-2.2.zip)** | Unzip it and move **Fore2Break.app** into **Applications**. |
+
+**First launch:** the app isn't signed with an Apple developer account, so macOS warns you the first time you open it. Right-click the app and choose **Open**. If macOS still blocks it, go to **System Settings → Privacy & Security** and click **Open Anyway**. See [Apple's instructions](https://support.apple.com/en-us/102445).
+
+Want to build it yourself instead? See [Build and run](#build-and-run).
 
 ## What's new in 2.2
 
@@ -118,7 +131,7 @@ Fore2Break is a break reminder, not a security lock. macOS recovery controls, in
 
 Requires **macOS 13 or later** and Apple’s Command Line Tools. The build supports Apple silicon and Intel Macs; it produces a universal app when both compiler targets are available and reports an Apple silicon build otherwise.
 
-The repository includes the source and screenshots. Third-party audio and prebuilt binaries are excluded until the audio’s redistribution rights are confirmed.
+The repository includes the source and screenshots. The third-party audio isn't stored in the repository. Ready-made apps are on the [Releases](https://github.com/devnabin/Force2Break/releases) page.
 
 1. Install Apple’s Command Line Tools if needed:
 
@@ -126,7 +139,7 @@ The repository includes the source and screenshots. Third-party audio and prebui
    xcode-select --install
    ```
 
-2. The build requires **`Resources/BreakComplete.mp3`**. Your local working folder includes the selected sound there, ignored by Git. For a fresh clone or a public release, supply audio you have permission to use and distribute.
+2. The build requires **`Resources/BreakComplete.mp3`**. Your local working folder includes the selected sound there, ignored by Git. For a fresh clone, supply audio you have permission to use and distribute.
 3. From the project folder, run:
 
    ```sh
@@ -182,7 +195,7 @@ LICENSE               MIT License
 
 Credit acknowledges the source; it does **not** grant permission to redistribute the recording. The original recording’s ownership and this clip’s redistribution rights have not been verified. See [Voicy’s terms](https://www.voicy.network/terms-and-conditions).
 
-The original MP3 is kept locally at `Resources/BreakComplete.mp3` and ignored by Git; it should stay out of the public repository. Before publishing a build, confirm permission for the audio or use a sound you are licensed to distribute. Generated apps and archives are also ignored by Git.
+The original MP3 is kept locally at `Resources/BreakComplete.mp3` and ignored by Git; it should stay out of the public repository. The app downloads on the [Releases](https://github.com/devnabin/Force2Break/releases) page include this clip as the break sound. Before publishing a build, confirm permission for the audio or use a sound you are licensed to distribute. Generated apps and archives are also ignored by Git.
 
 ## Project page
 
