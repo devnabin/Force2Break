@@ -18,11 +18,12 @@
   <string>Fore2Break</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
+  <!-- UPDATE 2026-12-28: Version 2.2 — pause and resume the focus timer, popup opens when you open the app. -->
   <!-- UPDATE 2026-12-20: Version 2.1 — long break and snooze settings, new popup, quiet start. -->
   <key>CFBundleShortVersionString</key>
-  <string>2.1</string>
+  <string>2.2</string>
   <key>CFBundleVersion</key>
-  <string>7</string>
+  <string>8</string>
   <key>LSMinimumSystemVersion</key>
   <string>13.0</string>
   <key>LSUIElement</key>

@@ -50,6 +50,12 @@ struct SessionEngine {
     private(set) var completedRounds = 0
     // UPDATE 2026-12-20: True while a break is paused by an emergency exit — so the menu can say "Snoozed".
     private(set) var isSnoozed = false
+    // UPDATE 2026-12-28: Time left on a paused focus timer — the countdown is frozen at this value until resume.
+    private(set) var pausedRemaining: TimeInterval?
+    var isPaused: Bool { pausedRemaining != nil }
+    /// Only a running focus timer can pause. Breaks can't, and neither can an
+    /// emergency snooze, because that would push the returning break away for good.
+    var canPause: Bool { phase == .focusing && !isSnoozed }
 
     /// A round consists of focus followed by a naturally completed break.
     /// Ready displays the completed round; an active phase displays its round.
@@ -151,17 +157,48 @@ struct SessionEngine {
         }
     }
 
+    // UPDATE 2026-12-28: A paused timer shows the frozen time left.
     /// Countdown for display: a positive fraction of a second displays as 1.
     func remainingSeconds(now: Date) -> Int {
+        Int(ceil(remainingTime(now: now)))
+    }
+
+    // UPDATE 2026-12-28: Exact time left (not rounded), also correct while paused — the menu bar ring uses it.
+    func remainingTime(now: Date) -> TimeInterval {
+        if let pausedRemaining { return pausedRemaining }
         guard let deadline else { return 0 }
-        return Int(ceil(max(0, deadline.timeIntervalSince(now))))
+        return max(0, deadline.timeIntervalSince(now))
+    }
+
+    // UPDATE 2026-12-28: Pause freezes a running focus timer at its exact time left.
+    /// While paused there is no deadline, so `tick` never ends the focus.
+    @discardableResult
+    mutating func pause(now: Date) -> Bool {
+        guard canPause, !isPaused, let deadline else { return false }
+        pausedRemaining = max(0, deadline.timeIntervalSince(now))
+        self.deadline = nil
+        return true
+    }
+
+    // UPDATE 2026-12-28: Resume continues from the exact time left when paused.
+    /// The start time moves forward by the paused time, so progress stays right.
+    @discardableResult
+    mutating func resume(now: Date) -> Bool {
+        guard phase == .focusing, let remaining = pausedRemaining else { return false }
+        pausedRemaining = nil
+        let newDeadline = now.addingTimeInterval(remaining)
+        deadline = newDeadline
+        if let phaseDuration { phaseStartedAt = newDeadline.addingTimeInterval(-phaseDuration) }
+        return true
     }
 
     /// Explicitly abandons the current cycle, preserving settings and completed
     /// rounds. An abandoned fourth round therefore retries its long break.
     /// The normal break UI should not expose this as a skip action.
     // UPDATE 2026-12-20: Reset also clears the snooze flag — an abandoned cycle has nothing left to snooze.
+    // UPDATE 2026-12-28: Reset also clears a pause.
     mutating func reset() {
+        pausedRemaining = nil
         isSnoozed = false
         phase = .ready
         deadline = nil

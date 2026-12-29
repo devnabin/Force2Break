@@ -188,8 +188,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let pulse = Timer(timeInterval: 0.2, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
         RunLoop.main.add(pulse, forMode: .common)
         timer = pulse
+        // UPDATE 2026-12-22: Show the popup when the user opens the app; stay quiet when it opens at login.
         // UPDATE 2026-12-20: Start quietly in the menu bar — the popup used to open on every launch.
-        showSettingsOnFirstLaunch()
+        showSettingsOnLaunch(launchedAtLogin: wasLaunchedAtLogin)
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -234,6 +235,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         startItem.target = self
         startItem.tag = 8
         menu.addItem(startItem)
+        // UPDATE 2026-12-28: Pause / Resume for the running focus timer, right under Start focus.
+        let pauseItem = NSMenuItem(title: "Pause timer", action: #selector(togglePause), keyEquivalent: "")
+        pauseItem.target = self
+        pauseItem.tag = 10
+        menu.addItem(pauseItem)
         let showCircleItem = NSMenuItem(title: "Show start circle", action: #selector(revealCircle), keyEquivalent: "")
         showCircleItem.target = self
         showCircleItem.tag = 7
@@ -275,14 +281,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         statusItem.menu = nil
     }
 
+    // UPDATE 2026-12-22: Opening the app yourself always shows the popup again; only an automatic launch at login stays quiet — users expected a double-click to open the settings.
     // UPDATE 2026-12-20: The popup opens by itself only on the very first launch — later launches show just the menu bar indicator.
     /// Returns true when the popup was opened.
     @discardableResult
-    private func showSettingsOnFirstLaunch() -> Bool {
-        guard !preferences.bool(forKey: "hasLaunchedBefore") else { return false }
-        preferences.set(true, forKey: "hasLaunchedBefore")
+    private func showSettingsOnLaunch(launchedAtLogin: Bool) -> Bool {
+        guard !launchedAtLogin else { return false }
         showSettings(nil)
         return true
+    }
+
+    // UPDATE 2026-12-22: Tells whether macOS opened the app as a login item (Launch at login), not the user.
+    private var wasLaunchedAtLogin: Bool {
+        guard let event = NSAppleEventManager.shared().currentAppleEvent,
+              event.eventID == kAEOpenApplication else { return false }
+        return event.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     func menuWillOpen(_ menu: NSMenu) {
@@ -356,7 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         window.contentView = NSHostingView(rootView: SetupView(
             model: model,
             save: { [weak self] in self?.saveSettingsAndClose(start: true) },
-            preview: { [weak self] sound in _ = self?.breakCompletionSound.play(sound) }
+            preview: { [weak self] sound in _ = self?.breakCompletionSound.play(sound) },
+            // UPDATE 2026-12-28: The logo in the popup pauses and resumes the timer.
+            togglePause: { [weak self] in self?.togglePause() }
         ))
         if let frame = (circlePanel?.screen ?? NSScreen.main)?.visibleFrame {
             window.setFrameTopLeftPoint(NSPoint(x: frame.maxX - 30 - SetupView.size.width, y: frame.maxY - 55))
@@ -402,6 +417,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     @objc private func revealCircle() {
         if engine.phase == .ready { showCircle() }
+    }
+
+    // UPDATE 2026-12-28: Pauses the focus timer at its exact time left, or resumes it from there — used by the menu and the popup's logo.
+    @objc private func togglePause() {
+        if engine.isPaused {
+            guard engine.resume(now: now) else { return }
+            // Time spent paused is not "away" time, so start watching for activity afresh.
+            awayDetector.reset(activityCount: activityCount(), now: now)
+        } else {
+            guard engine.pause(now: now) else { return }
+        }
+        synchronizeModel(at: now)
+        updateMenu()
     }
 
     @objc private func startFromMenu() {
@@ -475,6 +503,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.roundNumber = engine.currentRound
         model.completedRounds = engine.completedRounds
         model.isLongBreak = engine.isLongBreak
+        // UPDATE 2026-12-28: The popup's logo button needs to know if the timer is paused or can be.
+        model.isPaused = engine.isPaused
+        model.canPause = engine.canPause
         if engine.phase == .breaking {
             model.breakDuration = engine.phaseDuration ?? Double(engine.breakMinutes * 60)
         }
@@ -524,7 +555,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     /// 5 minutes, or for the round's break length if that is longer.
     /// The abandoned round is not counted; focus restarts when the user returns.
     private func checkForAway(at instant: Date) {
-        guard !testing, engine.phase == .focusing else { return }
+        // UPDATE 2026-12-28: No away check while paused — the user chose to stop the timer.
+        guard !testing, engine.phase == .focusing, !engine.isPaused else { return }
         let threshold = TimeInterval(max(5, engine.activeBreakMinutes ?? engine.breakMinutes) * 60)
         let count = activityCount()
         switch awayDetector.observe(activityCount: count, now: instant, threshold: threshold,
@@ -585,6 +617,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                 statusItem.button?.toolTip = "Fore2Break · click the floating circle to focus"
                 stateItem.title = "\(round) completed · \(engine.focusMinutes) min focus / \(engine.breakMinutes) min break"
             }
+        // UPDATE 2026-12-28: A paused timer shows its frozen time with a pause icon.
+        case .focusing where engine.isPaused:
+            let remaining = BreakView.timeString(engine.remainingSeconds(now: now))
+            statusItem.button?.title = " \(remaining) \(label)"
+            setMenuBarIcon("paused") { MenuBarIcon.symbol("pause.circle", description: "Paused") }
+            statusItem.button?.toolTip = "Fore2Break · \(round) · paused with \(remaining) left"
+            stateItem.title = "\(round) · Paused · \(remaining) left"
         case .focusing where callHold.isHolding:
             let limit = BreakView.timeString(Int(ceil(callHold.remainingDelay(now: now))))
             statusItem.button?.title = " On a call \(label)"
@@ -620,6 +659,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         quitItem.isEnabled = engine.phase != .breaking
         statusMenu?.item(withTag: 7)?.isEnabled = engine.phase == .ready && !loopEnabled && setupWindow == nil
         statusMenu?.item(withTag: 8)?.isEnabled = engine.phase == .ready
+        // UPDATE 2026-12-28: Pause item reads "Resume timer" while paused, and only works during focus.
+        if let pauseItem = statusMenu?.item(withTag: 10) {
+            pauseItem.title = engine.isPaused ? "Resume timer" : "Pause timer"
+            pauseItem.isEnabled = engine.isPaused || (engine.canPause && !callHold.isHolding)
+        }
     }
 
     // UPDATE 2026-11-03: Helpers for the new menu bar icon — only swap the image when it actually changes.
@@ -633,9 +677,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     /// How much of the current focus has passed, from 0 to 1.
     private var focusProgress: Double {
-        guard engine.phase == .focusing, let start = engine.phaseStartedAt,
-              let duration = engine.phaseDuration, duration > 0 else { return 0 }
-        return min(1, max(0, now.timeIntervalSince(start) / duration))
+        // UPDATE 2026-12-28: Based on time left, so the ring stays still while paused.
+        guard engine.phase == .focusing, let duration = engine.phaseDuration, duration > 0 else { return 0 }
+        return min(1, max(0, 1 - engine.remainingTime(now: now) / duration))
     }
 
     private func beginBreak() {
@@ -916,6 +960,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     // UPDATE 2026-12-20: Integration tests for 12 a.m. — today's count must reset at midnight in every state, not only when idle.
+    // UPDATE 2026-12-28: Integration tests for pausing from the menu bar menu and from the popup's logo.
+    private func runPauseTests(_ check: (Bool, String) -> Void) {
+        engine = SessionEngine()
+        dailyRounds = DailyRounds(day: todayKey())
+        loopEnabled = false
+        model.loopEnabled = false
+        resumeGate.cancel()
+        dismissSetupWindow()
+        updateMenu()
+        let pauseItem = statusMenu.item(withTag: 10)
+        check(pauseItem?.isEnabled == false, "pause is off before focus starts")
+
+        // From the menu bar menu.
+        startFocus()
+        testAdvance += 456
+        tick()
+        check(pauseItem?.isEnabled == true && pauseItem?.title == "Pause timer", "menu offers Pause during focus")
+        if let pauseItem { NSApp.sendAction(pauseItem.action!, to: pauseItem.target, from: pauseItem) }
+        check(engine.isPaused && model.isPaused && model.remaining == 744, "menu Pause freezes the timer at 12:24")
+        check(pauseItem?.title == "Resume timer" && pauseItem?.isEnabled == true, "menu then offers Resume")
+        check(statusItem.button?.title.contains("12:24") == true && stateItem.title.contains("Paused"), "menu bar shows the paused time")
+        testAdvance += 3600
+        tick()
+        check(engine.phase == .focusing && model.remaining == 744 && breakWindows.isEmpty, "an hour paused never starts a break")
+        if let pauseItem { NSApp.sendAction(pauseItem.action!, to: pauseItem.target, from: pauseItem) }
+        check(!engine.isPaused && model.remaining == 744 && pauseItem?.title == "Pause timer", "menu Resume continues from 12:24")
+        testAdvance += 700
+        tick()
+        check(engine.phase == .focusing && model.remaining == 44, "the timer counts down again after resume")
+
+        // From the popup's logo.
+        showSettings(nil)
+        let popup = (setupWindow?.contentView as? NSHostingView<SetupView>)?.rootView
+        check(popup != nil && model.canPause && !model.isPaused, "popup logo can pause during focus")
+        popup?.togglePause()
+        check(engine.isPaused && model.isPaused, "clicking the popup logo pauses")
+        testAdvance += 600
+        tick()
+        check(model.remaining == 44, "the popup shows the frozen time")
+        popup?.togglePause()
+        check(!engine.isPaused && !model.isPaused, "clicking the resume logo resumes")
+        saveSettingsAndClose()
+        testAdvance += 43
+        tick()
+        check(engine.phase == .focusing, "no break before the resumed time runs out")
+        testAdvance += 1.1
+        tick()
+        check(engine.phase == .breaking && !breakWindows.isEmpty, "the break starts when the resumed time runs out")
+        check(pauseItem?.isEnabled == false && !model.canPause, "a break cannot be paused")
+        emergencyExit()
+        check(engine.isSnoozed && pauseItem?.isEnabled == false, "an emergency snooze cannot be paused")
+        engine.reset()
+        synchronizeModel(at: now)
+        updateMenu()
+        check(pauseItem?.isEnabled == false && pauseItem?.title == "Pause timer", "pause resets when the timer stops")
+    }
+
     private func runMidnightTests(_ check: (Bool, String) -> Void) {
         var fakeDay = "2026-12-20"
         todayKey = { fakeDay }
@@ -1114,13 +1215,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         saveSettingsAndClose(start: true)
         check(engine.phase == .focusing, "Start begins focus immediately")
         check(setupWindow == nil, "Start hides compact popup")
+        // UPDATE 2026-12-22: Opening the app yourself shows the popup every time; a launch at login stays quiet.
         // UPDATE 2026-12-20: Only the first launch opens the popup; clicking the indicator opens and closes it.
         engine.reset()
         model.phase = .ready
-        preferences.removeObject(forKey: "hasLaunchedBefore")
-        check(showSettingsOnFirstLaunch() && setupWindow?.isVisible == true, "first launch opens the popup")
+        check(showSettingsOnLaunch(launchedAtLogin: false) && setupWindow?.isVisible == true, "opening the app shows the popup")
         saveSettingsAndClose()
-        check(!showSettingsOnFirstLaunch() && setupWindow == nil, "later launches start quietly in the menu bar")
+        check(showSettingsOnLaunch(launchedAtLogin: false) && setupWindow?.isVisible == true, "opening it again shows the popup again")
+        saveSettingsAndClose()
+        check(!showSettingsOnLaunch(launchedAtLogin: true) && setupWindow == nil, "a launch at login stays quiet in the menu bar")
+        check(!wasLaunchedAtLogin, "a normal launch is not mistaken for a login launch")
         statusItemClicked(nil)
         check(setupWindow?.isVisible == true, "clicking the indicator opens the popup")
         statusItemClicked(nil)
@@ -1374,6 +1478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         check(circlePanel?.isVisible != true && !resumeGate.isArmed, "Loop settings-close stays idle without a circle")
         runMidnightTests(check)
         runCustomLengthTests(check)
+        runPauseTests(check)
         print("Fore2Break integration tests passed (\(count) checks).")
         isExiting = true
         NSApp.terminate(nil)

@@ -147,6 +147,7 @@ enum SessionEngineTests {
         checkLongBreakSettingsAndSleep(origin: origin)
         checkSnooze(origin: origin)
         checkCustomLengths(origin: origin)
+        checkPause(origin: origin)
 
         print("SessionEngine: \(assertions) assertions passed.")
     }
@@ -295,6 +296,45 @@ enum SessionEngineTests {
     }
 
     // UPDATE 2026-12-20: Tests for snoozing a break — emergency exit gives 5 minutes, then the full break returns.
+    // UPDATE 2026-12-28: Tests for pausing and resuming the focus timer.
+    static func checkPause(origin: Date) {
+        var engine = SessionEngine(focusMinutes: 20, breakMinutes: 3)
+        expect(!engine.pause(now: origin) && !engine.isPaused, "Nothing to pause before focus starts")
+        engine.start(now: origin)
+        var now = origin.addingTimeInterval(456)  // 7:36 into a 20-minute focus, so 12:24 left
+        expect(engine.pause(now: now) && engine.isPaused, "A running focus timer pauses")
+        expect(!engine.pause(now: now), "Pausing twice does nothing")
+        expect(engine.remainingSeconds(now: now) == 744, "Pause keeps the exact time left")
+        for hours in [1.0, 5.0, 30.0] {
+            let later = now.addingTimeInterval(hours * 3600)
+            expect(engine.tick(now: later) == nil && engine.phase == .focusing, "A paused timer never ends focus")
+            expect(engine.remainingSeconds(now: later) == 744, "A paused timer does not count down")
+        }
+        now = now.addingTimeInterval(2 * 3600)
+        expect(engine.resume(now: now) && !engine.isPaused, "A paused timer resumes")
+        expect(!engine.resume(now: now), "Resuming twice does nothing")
+        expect(engine.remainingSeconds(now: now) == 744, "Resume starts from the exact time left")
+        expect(engine.phaseStartedAt == now.addingTimeInterval(744 - 1200), "Progress continues where it stopped")
+        expect(engine.tick(now: now.addingTimeInterval(743.9)) == nil, "Focus is not cut short after resume")
+        expect(engine.tick(now: now.addingTimeInterval(744)) == .focusEnded && engine.phase == .breaking,
+               "The break starts when the resumed time runs out")
+        expect(!engine.pause(now: now.addingTimeInterval(800)), "A break cannot be paused")
+
+        engine.snooze(now: now.addingTimeInterval(800))
+        expect(engine.isSnoozed && !engine.canPause && !engine.pause(now: now.addingTimeInterval(801)),
+               "An emergency snooze cannot be paused")
+
+        var paused = SessionEngine()
+        paused.start(now: origin)
+        paused.pause(now: origin.addingTimeInterval(60))
+        paused.reset()
+        expect(!paused.isPaused && paused.phase == .ready, "Reset clears a pause")
+        paused.start(now: origin)
+        paused.pause(now: origin.addingTimeInterval(0.4))
+        expect(paused.remainingSeconds(now: origin.addingTimeInterval(9999)) == 1200,
+               "A fraction of a second used still shows as the full minute count")
+    }
+
     static func checkSnooze(origin: Date) {
         var engine = SessionEngine(focusMinutes: 10, breakMinutes: 3)
         expect(!engine.snooze(now: origin) && engine.phase == .ready,
