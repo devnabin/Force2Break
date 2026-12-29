@@ -8,23 +8,29 @@ So I decided to vibe code **Fore2Break** with AI assistance. It’s a small nati
 
 ![Fore2Break: choose a focus time, work, then take a screen break](assets/overview.png)
 
-[What's new](#whats-new-in-21) · [How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
+[What's new](#whats-new-in-22) · [How it works](#how-it-works) · [Screenshots](#a-closer-look) · [Build and run](#build-and-run) · [Audio credits](#audio-acknowledgment) · [License](#license)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## What's new in 2.1
+## What's new in 2.2
+
+| | |
+| --- | --- |
+| **Pause the timer** | Stop the focus timer at the exact second and resume right where it stopped. Use **Pause timer** in the menu bar menu, or click the pause logo in the popup: it turns into a ▶︎ resume button. |
+| **Settings when you open the app** | Double-clicking the app opens the popup. Click the menu bar indicator any time to open it again; right-click for the menu. At login, it starts quietly in the menu bar. |
+
+### Also new in 2.1
 
 | | |
 | --- | --- |
 | **Choose your long break** | Every fourth round, rest for 5 to 60 minutes (default 10). Use − and +, or type the number. |
 | **An emergency exit that comes back** | Leaving a break early now snoozes it. The full break returns after your emergency snooze: 1 to 30 minutes (default 5). |
-| **Starts quietly** | Opening the app shows only the menu bar indicator. Click it for settings; right-click for the menu. |
 | **A cleaner popup** | A Fore2Break title, the long break and snooze side by side in one row, and a minimize button. |
 | **A fresh count at midnight** | Today's rounds reset right at midnight, even in the middle of a round, and follow your time zone when you travel. |
 
 ## How it works
 
-1. Open the app. It appears as an indicator in the menu bar. Click the indicator to open the settings popup and choose your times.
+1. Open the app. The settings popup appears, with an indicator in the menu bar. Choose your times. Click the indicator any time to open the popup again.
 2. Press **Start**. The popup disappears while you work.
 3. When focus time ends, a countdown covers every connected display, across Spaces. Normal app switching is blocked during the break. The screen encourages you to look away and walk a little.
 4. At the natural end of the break, the desktop returns, your selected sound plays once (unless muted), and the completed-round count increases.
@@ -45,14 +51,24 @@ Your durations, sound choice, and Loop preference are saved. A typed number outs
 
 ### The menu bar
 
-Fore2Break lives in the menu bar; it has no Dock icon. The menu bar shows the round and the time left, such as `R: 2 | 14:32`, or **Away** / **On a call** / **Snoozed** when those apply.
+Fore2Break lives in the menu bar; it has no Dock icon. The menu bar shows the round and the time left, such as `R: 2 | 14:32`, or **Away** / **On a call** / **Snoozed** when those apply. While the timer is paused, it shows the frozen time with a pause icon.
 
-The app starts quietly: only the very first launch opens the settings popup by itself. After that, **click the indicator** to open or close the popup, which you can also minimize. **Right-click** (or Control-click) the indicator for its menu, which includes:
+Opening the app shows the settings popup. When it opens automatically at login, it starts quietly with just the indicator. **Click the indicator** to open or close the popup, which you can also minimize. **Right-click** (or Control-click) the indicator for its menu, which includes:
 
 - **Today's summary**, such as **Today: 6 rounds · 2h 0m focused**. Only finished rounds count. It is kept when you quit and starts again at 0 each new day.
 - **Focus & break settings…**, **Start focus**, and **Show start circle**.
+- **Pause timer** / **Resume timer**, to stop the focus timer at the exact second and continue from there later.
 - **Launch at login**, to open Fore2Break automatically when you log in. If macOS asks for approval, allow it in System Settings › General › Login Items. Move the app to Applications before turning this on.
 - **Quit Fore2Break** (not available during a break).
+
+### Pause and resume
+
+While a focus timer runs, you can pause it from two places:
+
+- **The menu:** right-click the indicator and choose **Pause timer**. It changes to **Resume timer** while paused.
+- **The popup:** click the pause logo next to the Fore2Break name. It turns into a ▶︎ resume button, and a small orange pill shows the frozen time. Click it again to resume.
+
+The timer stops at the exact second, and resuming continues from that same time. No break starts while paused, however long you are away, and time spent paused never counts as being away. Breaks and the emergency snooze cannot be paused. A paused timer does not survive quitting the app.
 
 ### A longer pause every four rounds
 
