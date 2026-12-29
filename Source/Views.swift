@@ -22,6 +22,9 @@ final class AppModel: ObservableObject {
     @Published var roundNumber = 0
     @Published var completedRounds = 0
     @Published var isLongBreak = false
+    // UPDATE 2026-12-28: Pause state for the popup's logo button.
+    @Published var isPaused = false
+    @Published var canPause = false
 }
 
 struct Brand: View {
@@ -131,14 +134,15 @@ struct SetupView: View {
     @ObservedObject var model: AppModel
     var save: () -> Void
     var preview: (BreakSound) -> Void = { _ in }
+    // UPDATE 2026-12-28: Called when the logo is clicked to pause or resume.
+    var togglePause: () -> Void = {}
 
     // UPDATE 2026-12-20: Added rows for the long break and emergency snooze lengths, under the old ones.
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             // UPDATE 2026-12-20: Added the Fore2Break logo and name as a title — the popup had no visible title.
-            Brand().frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 2)
-                .accessibilityAddTraits(.isHeader)
+            // UPDATE 2026-12-28: The title's logo is now a pause / resume button while focus runs.
+            header.padding(.bottom, 2)
             durationRow(title: "Focus · minutes", options: SessionEngine.focusOptions, value: $model.focusMinutes)
             durationRow(title: "Break · minutes", options: SessionEngine.breakOptions, value: $model.breakMinutes)
             // UPDATE 2026-12-20: Long break and emergency snooze are typed numbers side by side in one row — keeps the popup short.
@@ -190,6 +194,50 @@ struct SetupView: View {
         .padding(20)
         .frame(width: Self.size.width, height: Self.size.height)
         .background(Palette.paper)
+    }
+
+    // UPDATE 2026-12-28: Logo + name, plus the timer state on the right.
+    /// While focus runs, the pause logo pauses the timer and turns into a play
+    /// (resume) button. With no timer running it is just the logo.
+    private var header: some View {
+        let active = model.phase == .focusing && (model.canPause || model.isPaused)
+        let time = BreakView.timeString(model.remaining)
+        return HStack(spacing: 9) {
+            Button(action: togglePause) {
+                ZStack {
+                    Circle().fill(model.isPaused ? Palette.ink : Color.clear)
+                    Circle().stroke(model.isPaused ? Palette.ink : Palette.ink.opacity(0.25), lineWidth: 1.5)
+                    Image(systemName: model.isPaused ? "play.fill" : "pause.fill")
+                        .font(.system(size: 11, weight: .black))
+                        .foregroundStyle(model.isPaused ? Color.white : Palette.ink)
+                        .offset(x: model.isPaused ? 1 : 0)
+                }
+                .frame(width: 29, height: 29)
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!active)
+            .animation(.easeInOut(duration: 0.15), value: model.isPaused)
+            .help(active ? (model.isPaused ? "Resume the timer from \(time)" : "Pause the timer at \(time)") : "Fore2Break")
+            .accessibilityLabel(active ? (model.isPaused ? "Resume timer" : "Pause timer") : "Fore2Break")
+            Text("Fore2Break").font(.system(size: 17, weight: .semibold, design: .rounded)).tracking(-0.4)
+                .foregroundStyle(Palette.ink)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            if model.phase == .focusing {
+                HStack(spacing: 4) {
+                    if model.isPaused { Image(systemName: "pause.fill").font(.system(size: 7, weight: .black)) }
+                    Text(model.isPaused ? time : "\(time) left")
+                }
+                    .font(.system(size: 10, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .lineLimit(1).fixedSize()
+                    .accessibilityLabel(model.isPaused ? "Paused at \(time)" : "\(time) left")
+                    .foregroundStyle(model.isPaused ? Color.white : Palette.ink)
+                    .padding(.horizontal, 9).frame(height: 22)
+                    .background(model.isPaused ? Palette.accent : Color.white.opacity(0.9), in: Capsule())
+                    .overlay(Capsule().stroke(Palette.ink.opacity(model.isPaused ? 0 : 0.08), lineWidth: 1))
+            }
+        }
     }
 
     private var soundRow: some View {
