@@ -44,6 +44,7 @@ struct DailyRounds: Equatable {
     @discardableResult
     mutating func startNewDayIfNeeded(today: String, engine: inout SessionEngine) -> Bool {
         guard roll(to: today) else { return false }
+        // UPDATE 2026-12-30: Also clears a timer left paused overnight — the new day starts fresh.
         engine.startNewDay()
         return true
     }

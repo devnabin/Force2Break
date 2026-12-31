@@ -95,10 +95,17 @@ struct SessionEngine {
         return true
     }
 
+    // UPDATE 2026-12-30: A timer left paused into a new day now starts over — before, it stayed frozen on yesterday's time.
     // UPDATE 2026-12-20: Lets midnight reset the count at any time, even mid-round — before, the reset waited until the round ended.
     /// The round in progress becomes round 1 of the new day and keeps its break length.
-    mutating func startNewDay() {
+    /// A paused round is dropped instead: it was left overnight, so the new day starts fresh.
+    /// Returns true when a paused round was dropped.
+    @discardableResult
+    mutating func startNewDay() -> Bool {
         completedRounds = 0
+        guard isPaused else { return false }
+        reset()
+        return true
     }
 
     // UPDATE 2026-12-20: Can also change the long break and snooze lengths; leaving them out keeps the current ones.

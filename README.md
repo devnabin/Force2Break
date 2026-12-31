@@ -81,7 +81,7 @@ While a focus timer runs, you can pause it from two places:
 - **The menu:** right-click the indicator and choose **Pause timer**. It changes to **Resume timer** while paused.
 - **The popup:** click the pause logo next to the Fore2Break name. It turns into a ▶︎ resume button, and a small orange pill shows the frozen time. Click it again to resume.
 
-The timer stops at the exact second, and resuming continues from that same time. No break starts while paused, however long you are away, and time spent paused never counts as being away. Breaks and the emergency snooze cannot be paused. A paused timer does not survive quitting the app.
+The timer stops at the exact second, and resuming continues from that same time. No break starts while paused, however long you are away, and time spent paused never counts as being away. A timer left paused past midnight starts over the next day, so a new day always begins with a fresh round 1. Breaks and the emergency snooze cannot be paused. A paused timer does not survive quitting the app.
 
 ### A longer pause every four rounds
 

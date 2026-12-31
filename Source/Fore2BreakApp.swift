@@ -514,9 +514,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func tick() {
         let instant = now
         checkForAway(at: instant)
+        // UPDATE 2026-12-30: A timer left paused into a new day goes back to the start — before, it stayed frozen on yesterday's time.
         // UPDATE 2026-12-20: Reset today's count at midnight in every phase — before, it only reset while idle, so a round running at 12 a.m. kept yesterday's count.
+        let wasPaused = engine.isPaused
         if dailyRounds.startNewDayIfNeeded(today: todayKey(), engine: &engine) {
             saveDailyRounds()
+            if wasPaused && engine.phase == .ready { returnToStartAfterOvernightPause() }
         }
         let transition = holdBreakForCall(at: instant) ? nil : engine.tick(now: instant)
         synchronizeModel(at: instant)
@@ -542,6 +545,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if seconds >= 3 { emergencyExit() }
         }
         updateMenu()
+    }
+
+    // UPDATE 2026-12-30: New — after a pause is cleared at midnight, show the start circle, or with Loop on, wait for activity like after a break.
+    private func returnToStartAfterOvernightPause() {
+        resumeGate.cancel()
+        awayResumePending = false
+        if loopEnabled { resumeGate.arm(activityCount: activityCount()) }
+        showCircle()
     }
 
     private func saveDailyRounds() {
@@ -1136,6 +1147,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         completeRound()
         for _ in 0..<5 { tick() }
         check(dailyRounds.rounds == 1 && engine.completedRounds == 1, "later ticks on the same day keep the count")
+
+        // UPDATE 2026-12-30: A timer left paused overnight starts over on the new day.
+        // 10. Paused at night, opened the next morning.
+        completeRound()
+        startFocus()
+        testAdvance += 456
+        togglePause()
+        check(engine.isPaused && model.remaining == 744, "overnight setup: paused at 12:24")
+        testAdvance += 9 * 3600
+        fakeDay = "2026-12-30"
+        tick()
+        isFreshDay("paused overnight")
+        check(engine.phase == .ready && !engine.isPaused && !model.isPaused, "a timer paused overnight starts over")
+        check(statusItem.button?.title.hasSuffix(" F1B") == true && statusItem.button?.title.contains("12:24") == false,
+              "paused overnight: menu bar shows a fresh round 1")
+        let pauseItem = statusMenu?.item(withTag: 10)
+        check(pauseItem?.title == "Pause timer" && pauseItem?.isEnabled == false, "paused overnight: nothing left to resume")
+        check(circlePanel?.isVisible == true, "paused overnight: the start circle is back")
+        startFocus()
+        check(engine.phase == .focusing && model.remaining == engine.focusMinutes * 60, "the next start is a full focus")
+        engine.reset()
+
+        // 11. Paused, but still the same day: the pause is kept.
+        startFocus()
+        testAdvance += 456
+        togglePause()
+        testAdvance += 3600
+        tick()
+        check(engine.isPaused && model.remaining == 744, "a pause on the same day is kept")
+        engine.reset()
+        circlePanel?.orderOut(nil)
 
         // 9. Reopening the app after midnight starts at zero.
         preferences.set("2026-12-28", forKey: "roundsDay")

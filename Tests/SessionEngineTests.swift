@@ -333,6 +333,22 @@ enum SessionEngineTests {
         paused.pause(now: origin.addingTimeInterval(0.4))
         expect(paused.remainingSeconds(now: origin.addingTimeInterval(9999)) == 1200,
                "A fraction of a second used still shows as the full minute count")
+
+        // UPDATE 2026-12-30: A pause left into a new day starts over; a running timer keeps going.
+        var overnight = SessionEngine()
+        overnight.start(now: origin)
+        overnight.pause(now: origin.addingTimeInterval(456))
+        expect(overnight.startNewDay() && overnight.phase == .ready && !overnight.isPaused && overnight.deadline == nil,
+               "A timer paused into a new day starts over")
+        var running = SessionEngine()
+        running.start(now: origin)
+        let runningDeadline = running.deadline
+        expect(!running.startNewDay() && running.phase == .focusing && running.deadline == runningDeadline,
+               "A running timer keeps going into a new day")
+        var resting = SessionEngine()
+        resting.start(now: origin)
+        resting.tick(now: origin.addingTimeInterval(1200))
+        expect(!resting.startNewDay() && resting.phase == .breaking, "A break keeps going into a new day")
     }
 
     static func checkSnooze(origin: Date) {
